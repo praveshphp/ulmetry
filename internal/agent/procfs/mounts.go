@@ -1,5 +1,7 @@
 package procfs
 
+import "bytes"
+
 // Mount is one filesystem from /proc/self/mounts.
 type Mount struct {
 	Device     string
@@ -19,7 +21,8 @@ var localFSTypes = map[string]bool{
 // ParseMounts parses /proc/self/mounts and returns the local disk-backed
 // filesystems. When one device is mounted several times (bind mounts, btrfs
 // subvolumes) only the first mount point is kept, so its space is not
-// counted twice.
+// counted twice. Read-only mounts are skipped: they always look 100% full
+// (e.g. WSL's kernel-headers image, snap squashfs) but can never fill up.
 func ParseMounts(data []byte) ([]Mount, error) {
 	var out []Mount
 	seen := make(map[string]bool)
@@ -28,11 +31,15 @@ func ParseMounts(data []byte) ([]Mount, error) {
 		line, data = nextLine(data)
 		dev, rest := nextField(line)
 		mnt, rest := nextField(rest)
-		fstype, _ := nextField(rest)
+		fstype, rest := nextField(rest)
+		opts, _ := nextField(rest)
 		if len(fstype) == 0 {
 			continue
 		}
 		if !localFSTypes[string(fstype)] { // no allocation: map lookup by string(b)
+			continue
+		}
+		if isReadOnly(opts) {
 			continue
 		}
 		device := unescapeOctal(dev)
@@ -61,3 +68,19 @@ func unescapeOctal(b []byte) string {
 }
 
 func isOctal(c byte) bool { return c >= '0' && c <= '7' }
+
+// isReadOnly reports whether a mount options field ("ro,relatime") has "ro".
+func isReadOnly(opts []byte) bool {
+	for len(opts) > 0 {
+		var opt []byte
+		if i := bytes.IndexByte(opts, ','); i >= 0 {
+			opt, opts = opts[:i], opts[i+1:]
+		} else {
+			opt, opts = opts, nil
+		}
+		if string(opt) == "ro" {
+			return true
+		}
+	}
+	return false
+}

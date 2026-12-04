@@ -1,0 +1,17 @@
+# ulm-agent config for local development.
+#
+# Copy to agent.local.yaml (git-ignored) and set api_key there, or pass the
+# key as ULM_API_KEY. ULM_SERVER overrides `server`.
+server: http://127.0.0.1:8080
+api_key: ""
+
+# Display name; defaults to the machine's hostname.
+# hostname: my-laptop
+
+interval: 10s          # host metrics
+process_interval: 30s  # top processes
+top_processes: 15      # per ranking (CPU and RAM)
+
+# When running in a container with the host's /proc mounted elsewhere:
+# proc_root: /host/proc
+# sys_root: /host/sys

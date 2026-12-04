@@ -139,10 +139,11 @@ func TestParseMounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// From the WSL fixture: /dev/sdb (ro headers) and /dev/sdd at "/".
-	// /dev/sdd is also mounted at /mnt/wslg/distro; that duplicate must go.
-	// 9p (/mnt/c), overlay, tmpfs etc. must be skipped.
-	want := map[string]string{"/dev/sdb": "/usr/src/linux-headers-6.18.58.1-microsoft-standard-WSL2", "/dev/sdd": "/"}
+	// From the WSL fixture only /dev/sdd at "/" remains:
+	// - /dev/sdb (kernel headers) is mounted read-only → skipped
+	// - /dev/sdd is also mounted (ro) at /mnt/wslg/distro → duplicate, skipped
+	// - 9p (/mnt/c), overlay, tmpfs etc. are not local disk filesystems.
+	want := map[string]string{"/dev/sdd": "/"}
 	if len(mounts) != len(want) {
 		t.Fatalf("got %+v", mounts)
 	}

@@ -1,0 +1,163 @@
+// Package server wires ulm-server together: storage, ingest, API, the
+// embedded dashboard and the background jobs, behind one HTTP server.
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/praveshphp/ulmetry/internal/api"
+	"github.com/praveshphp/ulmetry/internal/auth"
+	"github.com/praveshphp/ulmetry/internal/hosts"
+	"github.com/praveshphp/ulmetry/internal/ingest"
+	"github.com/praveshphp/ulmetry/internal/query"
+	"github.com/praveshphp/ulmetry/internal/store/metricstore"
+	"github.com/praveshphp/ulmetry/internal/store/sqlstore"
+	"github.com/praveshphp/ulmetry/internal/version"
+	"github.com/praveshphp/ulmetry/web"
+)
+
+// Config is the server configuration (from flags / env in cmd/ulm-server).
+type Config struct {
+	DataDir       string        // e.g. /var/lib/ulmetry
+	Listen        string        // e.g. ":8080"
+	Retention     time.Duration // raw metric retention
+	SecureCookies bool          // set when served over HTTPS
+	Log           *slog.Logger
+}
+
+// ConfigDBPath is where the SQLite config database lives inside DataDir.
+func ConfigDBPath(dataDir string) string { return filepath.Join(dataDir, "config.db") }
+
+// Run starts the server and blocks until ctx is cancelled, then shuts down
+// gracefully: stop accepting requests, finish in-flight ones, flush state,
+// close storage.
+func Run(ctx context.Context, cfg Config) error {
+	log := cfg.Log
+	if err := os.MkdirAll(cfg.DataDir, 0o750); err != nil {
+		return err
+	}
+	store, err := sqlstore.Open(ctx, ConfigDBPath(cfg.DataDir))
+	if err != nil {
+		return fmt.Errorf("open config db: %w", err)
+	}
+	defer store.Close()
+	if n, err := store.CountOrgs(ctx); err == nil && n == 0 {
+		log.Warn("no organisation yet: run `ulm-server init` to create one and get an ingest key")
+	}
+
+	metrics := metricstore.New(cfg.DataDir, metricstore.Options{Retention: cfg.Retention}, log)
+	defer metrics.Close()
+
+	keys := auth.NewKeyCache(store, log)
+	if err := keys.Reload(ctx); err != nil {
+		return fmt.Errorf("load api keys: %w", err)
+	}
+	registry := hosts.NewRegistry(store, log)
+	engine := query.NewEngine(metrics, log)
+
+	mux := http.NewServeMux()
+	mux.Handle("POST /ingest/v1/metrics", ingest.NewMetricsHandler(keys, registry, metrics, log))
+	api.New(store, auth.NewSessionCache(store, time.Minute), registry, engine, log, cfg.SecureCookies).Register(mux)
+	mux.Handle("/", web.Handler())
+
+	srv := &http.Server{
+		Addr:              cfg.Listen,
+		Handler:           securityHeaders(mux),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+	}
+	// Browsers talk HTTP/1.1 (or HTTP/2 over TLS); agents use cleartext
+	// HTTP/2 with prior knowledge (h2c) in dev. Enabling both on one port
+	// lets Go tell them apart by the HTTP/2 connection preface.
+	srv.Protocols = new(http.Protocols)
+	srv.Protocols.SetHTTP1(true)
+	srv.Protocols.SetHTTP2(true)
+	srv.Protocols.SetUnencryptedHTTP2(true)
+
+	// Background jobs share bgCtx; the WaitGroup lets shutdown wait until
+	// each has done its final flush.
+	bgCtx, stopBG := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	start := func(fn func(context.Context)) {
+		wg.Add(1)
+		go func() { // each job runs in its own goroutine
+			defer wg.Done()
+			fn(bgCtx)
+		}()
+	}
+	start(keys.Run)
+	start(func(ctx context.Context) { registry.RunFlusher(ctx, 10*time.Second) })
+	start(metrics.RunIdleCloser)
+	start(func(ctx context.Context) { cleanSessions(ctx, store, log) })
+
+	ln, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		stopBG()
+		wg.Wait()
+		return err
+	}
+	log.Info("ulm-server listening", "addr", ln.Addr().String(), "data", cfg.DataDir, "version", version.Version)
+
+	// Serve blocks, so it runs in a goroutine; its result arrives on errc.
+	errc := make(chan error, 1)
+	go func() { errc <- srv.Serve(ln) }()
+
+	select {
+	case err := <-errc:
+		stopBG()
+		wg.Wait()
+		return err
+	case <-ctx.Done():
+	}
+
+	log.Info("shutting down")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Warn("http shutdown", "err", err)
+	}
+	if err := <-errc; err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Warn("serve", "err", err)
+	}
+	stopBG()
+	wg.Wait() // registry and key cache flush on their way out
+	return nil
+}
+
+// securityHeaders adds conservative headers to every response.
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "same-origin")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func cleanSessions(ctx context.Context, store *sqlstore.Store, log *slog.Logger) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if err := store.DeleteExpiredSessions(ctx); err != nil {
+				log.Warn("clean sessions", "err", err)
+			}
+		}
+	}
+}
