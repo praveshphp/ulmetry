@@ -18,10 +18,12 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/praveshphp/ulmetry/internal/alert"
 	"github.com/praveshphp/ulmetry/internal/server"
 	"github.com/praveshphp/ulmetry/internal/store/sqlstore"
 	"github.com/praveshphp/ulmetry/internal/version"
@@ -39,6 +41,8 @@ Commands:
 
 Run "ulm-server <command> -h" for a command's flags.
 Every flag can also be set with an env var: -data → ULM_DATA, -listen → ULM_LISTEN.
+Email alerts use ULM_SMTP_HOST, ULM_SMTP_PORT (587), ULM_SMTP_USER, ULM_SMTP_PASS, ULM_SMTP_FROM.
+Channel secrets are encrypted with ULM_SECRET_KEY or <data>/secret.key (back it up).
 `
 
 func main() {
@@ -100,8 +104,17 @@ func cmdServe(args []string) error {
 	retention := fs.Duration("retention", 15*24*time.Hour, "raw metric retention")
 	logRetention := fs.Duration("log-retention", 7*24*time.Hour, "log retention")
 	secure := fs.Bool("secure-cookies", os.Getenv("ULM_SECURE_COOKIES") == "1", "mark cookies Secure (set when served over HTTPS)")
+	publicURL := fs.String("public-url", os.Getenv("ULM_PUBLIC_URL"), "dashboard URL for links in notifications, e.g. https://app.example.com (env ULM_PUBLIC_URL)")
+	blockPrivate := fs.Bool("checks-block-private", os.Getenv("ULM_CHECKS_BLOCK_PRIVATE") == "1", "refuse uptime checks to private/loopback addresses (env ULM_CHECKS_BLOCK_PRIVATE=1)")
 	debug := fs.Bool("debug", false, "debug logging")
 	fs.Parse(args)
+
+	// Outgoing email for alert notifications: server settings, from env.
+	smtpPort, _ := strconv.Atoi(env("ULM_SMTP_PORT", "587"))
+	smtpCfg := alert.SMTPConfig{
+		Host: os.Getenv("ULM_SMTP_HOST"), Port: smtpPort,
+		User: os.Getenv("ULM_SMTP_USER"), Pass: os.Getenv("ULM_SMTP_PASS"), From: os.Getenv("ULM_SMTP_FROM"),
+	}
 
 	level := slog.LevelInfo
 	if *debug {
@@ -114,7 +127,8 @@ func cmdServe(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return server.Run(ctx, server.Config{
-		DataDir: *data, Listen: *listen, Retention: *retention, LogRetention: *logRetention, SecureCookies: *secure, Log: log,
+		DataDir: *data, Listen: *listen, Retention: *retention, LogRetention: *logRetention, SecureCookies: *secure,
+		PublicURL: *publicURL, SMTP: smtpCfg, BlockPrivateTargets: *blockPrivate, Log: log,
 	})
 }
 

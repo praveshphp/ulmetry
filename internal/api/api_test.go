@@ -13,12 +13,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/praveshphp/ulmetry/internal/alert"
 	"github.com/praveshphp/ulmetry/internal/auth"
 	"github.com/praveshphp/ulmetry/internal/hosts"
 	"github.com/praveshphp/ulmetry/internal/query"
+	"github.com/praveshphp/ulmetry/internal/secrets"
 	"github.com/praveshphp/ulmetry/internal/store/logstore"
 	"github.com/praveshphp/ulmetry/internal/store/metricstore"
 	"github.com/praveshphp/ulmetry/internal/store/sqlstore"
+	"github.com/praveshphp/ulmetry/internal/uptime"
 )
 
 type testEnv struct {
@@ -26,6 +29,7 @@ type testEnv struct {
 	store *sqlstore.Store
 	reg   *hosts.Registry
 	logs  *logstore.Manager
+	up    *uptime.Service
 	orgA  int64
 	orgB  int64
 }
@@ -45,17 +49,50 @@ func newTestEnv(t *testing.T) *testEnv {
 	store.CreateUser(ctx, a.ID, "alice@example.com", "alice-password", "owner")
 	store.CreateUser(ctx, b.ID, "bob@example.com", "bob-password", "owner")
 
+	store.CreateUser(ctx, a.ID, "viewer@example.com", "viewer-password", "viewer")
+
 	m := metricstore.New(filepath.Join(dir, "data"), metricstore.Options{}, log)
 	t.Cleanup(func() { m.Close() })
 	reg := hosts.NewRegistry(store, log)
 	lm := logstore.NewManager(filepath.Join(dir, "data"), logstore.Options{}, log)
 	t.Cleanup(func() { lm.Close() })
-	api := New(store, auth.NewSessionCache(store, time.Minute), reg, query.NewEngine(m, log), lm, log, false)
+	q := query.NewEngine(m, log)
+	box, _ := secrets.New(make([]byte, 32))
+	prober := uptime.NewProber(false)
+	up := uptime.NewService(store, m, prober, log)
+	d := alert.NewDispatcher(store, box, alert.SMTPConfig{}, log)
+	eng := alert.NewEngine(store, q, reg, up, alert.NewLogCounters(), d, "", log)
+	api := New(Deps{Store: store, Sessions: auth.NewSessionCache(store, time.Minute), Hosts: reg, Query: q, Logs: lm,
+		Uptime: up, Prober: prober, Alerts: eng, Notify: d, Secrets: box, Log: log})
 	mux := http.NewServeMux()
 	api.Register(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return &testEnv{srv: srv, store: store, reg: reg, logs: lm, orgA: a.ID, orgB: b.ID}
+	return &testEnv{srv: srv, store: store, reg: reg, logs: lm, up: up, orgA: a.ID, orgB: b.ID}
+}
+
+// send makes a JSON request and decodes the response into out (if set).
+func (e *testEnv) send(t *testing.T, method, path, session string, body any, out any) int {
+	t.Helper()
+	var rd *strings.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = strings.NewReader(string(b))
+	} else {
+		rd = strings.NewReader("")
+	}
+	req, _ := http.NewRequest(method, e.srv.URL+path, rd)
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(&http.Cookie{Name: SessionCookie, Value: session})
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if out != nil {
+		json.NewDecoder(resp.Body).Decode(out)
+	}
+	return resp.StatusCode
 }
 
 // login returns the session cookie value for the given user.

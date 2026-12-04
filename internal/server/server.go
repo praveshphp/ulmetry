@@ -11,29 +11,36 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/praveshphp/ulmetry/internal/alert"
 	"github.com/praveshphp/ulmetry/internal/api"
 	"github.com/praveshphp/ulmetry/internal/auth"
 	"github.com/praveshphp/ulmetry/internal/hosts"
 	"github.com/praveshphp/ulmetry/internal/ingest"
 	"github.com/praveshphp/ulmetry/internal/query"
+	"github.com/praveshphp/ulmetry/internal/secrets"
 	"github.com/praveshphp/ulmetry/internal/store/logstore"
 	"github.com/praveshphp/ulmetry/internal/store/metricstore"
 	"github.com/praveshphp/ulmetry/internal/store/sqlstore"
+	"github.com/praveshphp/ulmetry/internal/uptime"
 	"github.com/praveshphp/ulmetry/internal/version"
 	"github.com/praveshphp/ulmetry/web"
 )
 
 // Config is the server configuration (from flags / env in cmd/ulm-server).
 type Config struct {
-	DataDir       string        // e.g. /var/lib/ulmetry
-	Listen        string        // e.g. ":8080"
-	Retention     time.Duration // raw metric retention
-	LogRetention  time.Duration // log retention (default 7 days)
-	SecureCookies bool          // set when served over HTTPS
-	Log           *slog.Logger
+	DataDir             string        // e.g. /var/lib/ulmetry
+	Listen              string        // e.g. ":8080"
+	Retention           time.Duration // raw metric retention
+	LogRetention        time.Duration // log retention (default 7 days)
+	SecureCookies       bool          // set when served over HTTPS
+	PublicURL           string        // dashboard URL used in notification links
+	SMTP                alert.SMTPConfig
+	BlockPrivateTargets bool // uptime checks may not target private addresses
+	Log                 *slog.Logger
 }
 
 // ConfigDBPath is where the SQLite config database lives inside DataDir.
@@ -69,10 +76,29 @@ func Run(ctx context.Context, cfg Config) error {
 	// (see the background jobs below).
 	logs := logstore.NewManager(cfg.DataDir, logstore.Options{Retention: cfg.LogRetention}, log)
 
+	// Uptime checks and alerting.
+	box, err := secrets.Load(cfg.DataDir)
+	if err != nil {
+		return fmt.Errorf("load secret key: %w", err)
+	}
+	if err := store.SeedDefaultRules(ctx); err != nil {
+		return fmt.Errorf("default alert rules: %w", err)
+	}
+	prober := uptime.NewProber(cfg.BlockPrivateTargets)
+	checks := uptime.NewService(store, metrics, prober, log)
+	dispatcher := alert.NewDispatcher(store, box, cfg.SMTP, log)
+	counters := alert.NewLogCounters()
+	logs.OnAppend = counters.Observe // count log-match rules at ingest
+	alerts := alert.NewEngine(store, engine, registry, checks, counters, dispatcher, strings.TrimRight(cfg.PublicURL, "/"), log)
+
 	mux := http.NewServeMux()
 	mux.Handle("POST /ingest/v1/metrics", ingest.NewMetricsHandler(keys, registry, metrics, log))
 	mux.Handle("POST /ingest/v1/logs", ingest.NewLogsHandler(keys, registry, logs, log))
-	api.New(store, auth.NewSessionCache(store, time.Minute), registry, engine, logs, log, cfg.SecureCookies).Register(mux)
+	api.New(api.Deps{
+		Store: store, Sessions: auth.NewSessionCache(store, time.Minute), Hosts: registry, Query: engine, Logs: logs,
+		Uptime: checks, Prober: prober, Alerts: alerts, Notify: dispatcher, Secrets: box, EmailOn: cfg.SMTP.Enabled(),
+		Log: log, SecureCookies: cfg.SecureCookies,
+	}).Register(mux)
 	mux.Handle("/", web.Handler())
 
 	srv := &http.Server{
@@ -107,6 +133,9 @@ func Run(ctx context.Context, cfg Config) error {
 	start(func(ctx context.Context) { registry.RunFlusher(ctx, 10*time.Second) })
 	start(metrics.RunIdleCloser)
 	start(logs.Run)
+	start(checks.Run)
+	start(dispatcher.Run)
+	start(alerts.Run)
 	start(func(ctx context.Context) { cleanSessions(ctx, store, log) })
 
 	ln, err := net.Listen("tcp", cfg.Listen)

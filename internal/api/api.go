@@ -1,6 +1,7 @@
 // Package api serves the dashboard's JSON API under /api/v1. Every
-// endpoint except login and health requires a session; the org comes from
-// that session and is never read from the request.
+// endpoint except login, health and the public status page requires a
+// session; the org comes from that session and is never read from the
+// request. Changing settings additionally requires the owner or admin role.
 package api
 
 import (
@@ -11,11 +12,14 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/praveshphp/ulmetry/internal/alert"
 	"github.com/praveshphp/ulmetry/internal/auth"
 	"github.com/praveshphp/ulmetry/internal/hosts"
 	"github.com/praveshphp/ulmetry/internal/query"
+	"github.com/praveshphp/ulmetry/internal/secrets"
 	"github.com/praveshphp/ulmetry/internal/store/logstore"
 	"github.com/praveshphp/ulmetry/internal/store/sqlstore"
+	"github.com/praveshphp/ulmetry/internal/uptime"
 )
 
 // SessionCookie is the name of the login cookie.
@@ -23,23 +27,40 @@ const SessionCookie = "ulm_session"
 
 const sessionTTL = 7 * 24 * time.Hour
 
+// Deps are the API's dependencies.
+type Deps struct {
+	Store    *sqlstore.Store
+	Sessions *auth.SessionCache
+	Hosts    *hosts.Registry
+	Query    *query.Engine
+	Logs     *logstore.Manager
+	Uptime   *uptime.Service
+	Prober   *uptime.Prober
+	Alerts   *alert.Engine
+	Notify   *alert.Dispatcher
+	Secrets  *secrets.Box
+	EmailOn  bool // SMTP is configured
+	Log      *slog.Logger
+	// SecureCookies sets the Secure flag (cookie only sent over HTTPS).
+	// Off in local dev over plain http.
+	SecureCookies bool
+}
+
 // API holds the handlers' dependencies.
 type API struct {
+	Deps
 	store    *sqlstore.Store
 	sessions *auth.SessionCache
 	hosts    *hosts.Registry
 	query    *query.Engine
 	logs     *logstore.Manager
 	log      *slog.Logger
-	// SecureCookies sets the Secure flag (cookie only sent over HTTPS).
-	// Off in local dev over plain http.
-	secureCookies bool
-	now           func() time.Time
+	now      func() time.Time
 }
 
 // New creates the API.
-func New(store *sqlstore.Store, sessions *auth.SessionCache, reg *hosts.Registry, q *query.Engine, logs *logstore.Manager, log *slog.Logger, secureCookies bool) *API {
-	return &API{store: store, sessions: sessions, hosts: reg, query: q, logs: logs, log: log, secureCookies: secureCookies, now: time.Now}
+func New(d Deps) *API {
+	return &API{Deps: d, store: d.Store, sessions: d.Sessions, hosts: d.Hosts, query: d.Query, logs: d.Logs, log: d.Log, now: time.Now}
 }
 
 // Register adds the API routes to mux. Patterns use Go's method + path
@@ -56,6 +77,9 @@ func (a *API) Register(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/logs/histogram", a.requireSession(a.logsHistogram))
 	mux.Handle("GET /api/v1/logs/labels", a.requireSession(a.logsLabels))
 	mux.Handle("GET /api/v1/logs/tail", a.requireSession(a.logsTail))
+	a.registerChecks(mux)
+	a.registerAlerts(mux)
+	a.registerStatus(mux)
 	// Unknown /api paths get a JSON 404 rather than the dashboard's HTML.
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no such endpoint")
@@ -135,7 +159,7 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		Path:     "/",
 		Expires:  sess.ExpiresAt,
 		HttpOnly: true, // not readable from JavaScript
-		Secure:   a.secureCookies,
+		Secure:   a.SecureCookies,
 		SameSite: http.SameSiteLaxMode,
 	})
 	a.writeMe(w, r.Context(), sess)
@@ -148,7 +172,7 @@ func (a *API) logout(w http.ResponseWriter, r *http.Request) {
 			a.log.Warn("delete session", "err", err)
 		}
 	}
-	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: a.secureCookies})
+	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: a.SecureCookies})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -199,4 +223,57 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+// requireWrite is requireSession plus a role check: only owners and admins
+// may change settings; viewers get 403.
+func (a *API) requireWrite(next http.HandlerFunc) http.Handler {
+	return a.requireSession(func(w http.ResponseWriter, r *http.Request) {
+		sess := sessionFrom(r.Context())
+		u, err := a.store.GetUser(r.Context(), sess.OrgID, sess.UserID)
+		if err != nil {
+			a.serverError(w, err)
+			return
+		}
+		if u.Role != "owner" && u.Role != "admin" {
+			writeError(w, http.StatusForbidden, "your role can view but not change settings")
+			return
+		}
+		next(w, r)
+	})
+}
+
+// decodeJSON reads a JSON request body (max 64 KB). Requiring the JSON
+// content type also blocks cross-site form posts (CSRF).
+func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	if r.Header.Get("Content-Type") != "application/json" {
+		writeError(w, http.StatusUnsupportedMediaType, "send JSON")
+		return false
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return false
+	}
+	return true
+}
+
+// pathID reads the {id} path value.
+func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := parseID(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return 0, false
+	}
+	return id, true
+}
+
+// notFoundOr writes 404 for ErrNotFound and 500 for anything else.
+func (a *API) notFoundOr(w http.ResponseWriter, err error, what string) {
+	if errors.Is(err, sqlstore.ErrNotFound) {
+		writeError(w, http.StatusNotFound, what+" not found")
+		return
+	}
+	a.serverError(w, err)
 }
