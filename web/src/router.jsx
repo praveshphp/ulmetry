@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'preact/hooks';
 
 export function navigate(path) {
-  if (path !== location.pathname) {
+  if (path !== location.pathname + location.search) {
     history.pushState(null, '', path);
     window.dispatchEvent(new Event('navigate'));
   }

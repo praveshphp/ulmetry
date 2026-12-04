@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { Chart } from '../components/Chart.jsx';
+import { LogList } from '../components/LogList.jsx';
 import { fmtAgo, fmtBytes, fmtDuration, fmtPercent } from '../format.js';
 import { Link } from '../router.jsx';
 import { hostStatus } from './Overview.jsx';
@@ -89,9 +90,31 @@ export function Host({ id, theme, onUnauthorized }) {
         {charts.map((c) => <Chart key={c.title} {...c} range={range} refreshKey={tick} theme={theme} />)}
       </div>
 
+      <RecentLogs hostId={id} refreshKey={tick} />
       <Filesystems list={host.filesystems} />
       <Processes list={host.processes} at={host.processes_at} />
     </>
+  );
+}
+
+// RecentLogs shows this host's latest 20 log lines (last 24 h).
+function RecentLogs({ hostId, refreshKey }) {
+  const [entries, setEntries] = useState(null);
+  useEffect(() => {
+    const end = Math.floor(Date.now() / 1000);
+    api.logsSearch({ start: end - 86400, end, host: [hostId] }, 20)
+      .then((r) => setEntries(r.entries))
+      .catch(() => setEntries([]));
+  }, [hostId, refreshKey]);
+  if (!entries || entries.length === 0) return null;
+  return (
+    <div class="card log-card">
+      <div class="panel-head">
+        <h2>Recent logs</h2>
+        <Link href={`/logs?host=${hostId}`} class="small">Open in Logs →</Link>
+      </div>
+      <LogList entries={entries} showHost={false} />
+    </div>
   );
 }
 

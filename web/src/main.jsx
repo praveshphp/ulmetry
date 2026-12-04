@@ -4,6 +4,7 @@ import { api } from './api.js';
 import { Logo } from './components/Logo.jsx';
 import { Host } from './pages/Host.jsx';
 import { Login } from './pages/Login.jsx';
+import { Logs } from './pages/Logs.jsx';
 import { Overview } from './pages/Overview.jsx';
 import { Link, navigate, usePath } from './router.jsx';
 import './styles.css';
@@ -53,8 +54,10 @@ function App() {
   }
 
   const hostMatch = path.match(/^\/hosts\/(\d+)$/);
+  const onLogs = path === '/logs';
   let page;
   if (hostMatch) page = <Host id={hostMatch[1]} theme={theme} onUnauthorized={loggedOut} />;
+  else if (onLogs) page = <Logs onUnauthorized={loggedOut} />;
   else page = <Overview onUnauthorized={loggedOut} />;
 
   const logout = async () => {
@@ -67,7 +70,8 @@ function App() {
       <header class="topbar">
         <Link href="/" class="brand"><Logo /> Ulmetry</Link>
         <nav>
-          <Link href="/" class={!hostMatch ? 'active' : ''}>Hosts</Link>
+          <Link href="/" class={!onLogs ? 'active' : ''}>Hosts</Link>
+          <Link href="/logs" class={onLogs ? 'active' : ''}>Logs</Link>
         </nav>
         <span class="spacer" />
         <span class="who">{me.org.name} · {me.user.email}</span>

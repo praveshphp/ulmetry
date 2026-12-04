@@ -11,11 +11,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-BIN=./bin/ulm-agent-linux-amd64
-[ "$(uname -m)" = "aarch64" ] && BIN=./bin/ulm-agent-linux-arm64
+SRC=./bin/ulm-agent-linux-amd64
+[ "$(uname -m)" = "aarch64" ] && SRC=./bin/ulm-agent-linux-arm64
+# Run a copy inside WSL's own filesystem: executing a binary straight from
+# /mnt/<drive> after it was rebuilt on Windows can run stale cached pages
+# and segfault. The copy also lets you rebuild while the agent runs.
+BIN=/tmp/ulm-agent-dev
+cp "$SRC" "$BIN"
 chmod +x "$BIN"
 
-CONFIG=deploy/dev/agent.local.yaml
+CONFIG=${ULM_AGENT_CONFIG:-deploy/dev/agent.local.yaml}
 [ -f "$CONFIG" ] || CONFIG=deploy/dev/agent.yaml
 
 reachable() { timeout 2 bash -c "</dev/tcp/$1/$2" 2>/dev/null; }

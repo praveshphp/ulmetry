@@ -59,6 +59,7 @@ type Shipper struct {
 	maxBytes int
 	dropped  uint64
 	spill    *diskqueue.Queue // may be nil (no state dir)
+	failing  bool             // the last send failed: new batches go to disk
 
 	wake chan struct{}
 }
@@ -129,10 +130,22 @@ func (s *Shipper) Enqueue(path string, msg Message) error {
 	s.encMu.Unlock()
 
 	s.mu.Lock()
-	s.queue = append(s.queue, item{path, payload})
-	s.queued += len(payload)
-	for s.queued > s.maxBytes && len(s.queue) > 1 {
-		s.evictOldestLocked()
+	if s.failing && s.spill != nil {
+		// The server is unreachable: write straight to disk, so a hard kill
+		// during an outage can't lose batches whose log positions were
+		// already saved. Older in-memory batches go first, keeping order.
+		for len(s.queue) > 0 {
+			s.evictOldestLocked()
+		}
+		if err := s.spill.Push(path, payload); err != nil {
+			s.dropped++
+		}
+	} else {
+		s.queue = append(s.queue, item{path, payload})
+		s.queued += len(payload)
+		for s.queued > s.maxBytes && len(s.queue) > 1 {
+			s.evictOldestLocked()
+		}
 	}
 	s.mu.Unlock()
 
@@ -253,6 +266,9 @@ func (s *Shipper) Flush(ctx context.Context) (int, error) {
 // as done; other errors are returned so the batch is retried.
 func (s *Shipper) sendOrDrop(ctx context.Context, path string, data []byte, sent *int) error {
 	err := s.send(ctx, path, data)
+	s.mu.Lock()
+	s.failing = err != nil && !errors.Is(err, errPermanent)
+	s.mu.Unlock()
 	switch {
 	case err == nil:
 		*sent++

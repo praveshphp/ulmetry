@@ -3,6 +3,17 @@
 
 export class UnauthorizedError extends Error {}
 
+// logParams builds a query string; array values become repeated keys
+// (host=1&host=2), empty values are left out.
+function logParams(filters, extra = {}) {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries({ ...filters, ...extra })) {
+    if (Array.isArray(v)) v.forEach((x) => q.append(k, String(x)));
+    else if (v !== undefined && v !== null && v !== '') q.set(k, String(v));
+  }
+  return q;
+}
+
 async function request(method, path, body) {
   const opts = { method, headers: {}, credentials: 'same-origin' };
   if (body !== undefined) {
@@ -23,6 +34,21 @@ export const api = {
   logout: () => request('POST', '/api/v1/auth/logout'),
   hosts: () => request('GET', '/api/v1/hosts'),
   host: (id) => request('GET', `/api/v1/hosts/${encodeURIComponent(id)}`),
+
+  // Logs. `filters` = { start, end (Unix s), host[], service[], level[], q }
+  logsSearch: (filters, limit = 100, cursor = '') =>
+    request('GET', `/api/v1/logs/search?${logParams(filters, { limit, cursor })}`),
+  logsHistogram: (filters, buckets = 60) =>
+    request('GET', `/api/v1/logs/histogram?${logParams(filters, { buckets })}`),
+  logsLabels: () => request('GET', '/api/v1/logs/labels'),
+  // Live tail via Server-Sent Events; returns the EventSource (call .close()).
+  logsTail: (filters, onEntry, onDropped) => {
+    const { start, end, ...live } = filters; // tail has no time range
+    const es = new EventSource(`/api/v1/logs/tail?${logParams(live)}`);
+    es.onmessage = (ev) => onEntry(JSON.parse(ev.data));
+    es.addEventListener('dropped', (ev) => onDropped?.(Number(ev.data)));
+    return es;
+  },
 
   // Range query. Returns { start, end, step, series: [{labels, values}] }
   // with values aligned to timestamps start, start+step, ..., end.

@@ -4,6 +4,7 @@
 
 # Local runtime data (dev server data dir, agent state)
 /data/
+/data-*/
 *.db
 *.db-wal
 *.db-shm

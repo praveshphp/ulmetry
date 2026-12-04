@@ -14,7 +14,7 @@ A fast, self-hosted monitoring platform (Datadog / New Relic style): host metric
 - Go (latest stable), one module: `github.com/praveshphp/ulmetry` (GitHub repo `praveshphp/Ulmetry`, not created yet). Binaries: `ulm-agent`, `ulm-server`
 - Agent → server: Protobuf + zstd over HTTP/2
 - Metrics: Prometheus TSDB library (`github.com/prometheus/prometheus/tsdb`), embedded
-- Logs/traces: own segment store (zstd blocks + bloom filters) with a Pebble index (`github.com/cockroachdb/pebble`)
+- Logs/traces: own segment store (zstd blocks + bloom filters) with a Pebble index (`github.com/cockroachdb/pebble/v2`, the maintained major version)
 - Config DB: SQLite via `modernc.org/sqlite` (pure Go, **no CGO**)
 - Dashboard: Preact + uPlot in `web/`, built with Vite, embedded with `go:embed`
 - No external services required to run: no Postgres, Redis, Elasticsearch or ClickHouse

@@ -177,3 +177,20 @@ func TestSpillToDiskAndReplayInOrder(t *testing.T) {
 		t.Errorf("replay order = %v, want a b c d", order)
 	}
 }
+
+func TestOutageWritesStraightToDisk(t *testing.T) {
+	q, _ := diskqueue.Open(t.TempDir(), 1<<20)
+	defer q.Close()
+	s, _ := New("http://127.0.0.1:1", "secret", 1<<20, q, slog.New(slog.DiscardHandler))
+	s.Enqueue(MetricsPath, batch("a"))
+	if _, err := s.Flush(context.Background()); err == nil {
+		t.Fatal("expected a send error")
+	}
+	s.Enqueue(MetricsPath, batch("b"))
+	if s.Pending() != 0 {
+		t.Errorf("pending in memory = %d during an outage; want everything on disk", s.Pending())
+	}
+	if q.Bytes() == 0 {
+		t.Error("nothing on disk")
+	}
+}
