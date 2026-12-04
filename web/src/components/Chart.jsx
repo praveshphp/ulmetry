@@ -11,13 +11,14 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import { api } from '../api.js';
-import { fmtBytes, fmtNumber, fmtPercent, fmtRate, fmtTime } from '../format.js';
+import { fmtBytes, fmtMs, fmtNumber, fmtPercent, fmtRate, fmtTime } from '../format.js';
 
 const formatters = {
   percent: (v) => fmtPercent(v),
   bytes: (v) => fmtBytes(v),
   rate: (v) => fmtRate(v),
   number: (v) => fmtNumber(v),
+  seconds: (v) => fmtMs(v),
 };
 
 // Reads a CSS custom property (resolved for the current theme).

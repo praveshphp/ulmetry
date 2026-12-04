@@ -35,6 +35,33 @@ export const api = {
   hosts: () => request('GET', '/api/v1/hosts'),
   host: (id) => request('GET', `/api/v1/hosts/${encodeURIComponent(id)}`),
 
+  // Uptime checks.
+  checks: () => request('GET', '/api/v1/checks'),
+  check: (id) => request('GET', `/api/v1/checks/${id}`),
+  createCheck: (c) => request('POST', '/api/v1/checks', c),
+  updateCheck: (id, c) => request('PUT', `/api/v1/checks/${id}`, c),
+  deleteCheck: (id) => request('DELETE', `/api/v1/checks/${id}`),
+  testCheck: (c) => request('POST', '/api/v1/checks/test', c),
+  statusPage: () => request('GET', '/api/v1/status-page'),
+  setStatusPage: (p) => request('PUT', '/api/v1/status-page', p),
+  publicStatus: (slug) => request('GET', `/api/v1/public/status/${encodeURIComponent(slug)}`),
+
+  // Alerts.
+  activeAlerts: () => request('GET', '/api/v1/alerts/active'),
+  alertHistory: (before = 0) => request('GET', `/api/v1/alerts/history?limit=100${before ? `&before=${before}` : ''}`),
+  rules: () => request('GET', '/api/v1/alerts/rules'),
+  createRule: (r) => request('POST', '/api/v1/alerts/rules', r),
+  updateRule: (id, r) => request('PUT', `/api/v1/alerts/rules/${id}`, r),
+  deleteRule: (id) => request('DELETE', `/api/v1/alerts/rules/${id}`),
+  channels: () => request('GET', '/api/v1/alerts/channels'),
+  createChannel: (c) => request('POST', '/api/v1/alerts/channels', c),
+  updateChannel: (id, c) => request('PUT', `/api/v1/alerts/channels/${id}`, c),
+  deleteChannel: (id) => request('DELETE', `/api/v1/alerts/channels/${id}`),
+  testChannel: (id) => request('POST', `/api/v1/alerts/channels/${id}/test`),
+  silences: () => request('GET', '/api/v1/alerts/silences'),
+  createSilence: (s) => request('POST', '/api/v1/alerts/silences', s),
+  deleteSilence: (id) => request('DELETE', `/api/v1/alerts/silences/${id}`),
+
   // Logs. `filters` = { start, end (Unix s), host[], service[], level[], q }
   logsSearch: (filters, limit = 100, cursor = '') =>
     request('GET', `/api/v1/logs/search?${logParams(filters, { limit, cursor })}`),

@@ -5,6 +5,10 @@ import { Logo } from './components/Logo.jsx';
 import { Host } from './pages/Host.jsx';
 import { Login } from './pages/Login.jsx';
 import { Logs } from './pages/Logs.jsx';
+import { Alerts } from './pages/Alerts.jsx';
+import { CheckDetail } from './pages/CheckDetail.jsx';
+import { StatusPublic } from './pages/StatusPublic.jsx';
+import { Uptime } from './pages/Uptime.jsx';
 import { Overview } from './pages/Overview.jsx';
 import { Link, navigate, usePath } from './router.jsx';
 import './styles.css';
@@ -48,16 +52,24 @@ function App() {
 
   const loggedOut = () => setMe(null);
 
+  // The public status page needs no login and has no app chrome.
+  const statusMatch = path.match(/^\/status\/([a-z0-9-]+)$/i);
+  if (statusMatch) return <StatusPublic slug={statusMatch[1]} />;
+
   if (me === undefined) return null;
   if (me === null) {
     return <Login onLogin={(m) => { setMe(m); if (path === '/login') navigate('/'); }} />;
   }
 
   const hostMatch = path.match(/^\/hosts\/(\d+)$/);
-  const onLogs = path === '/logs';
+  const checkMatch = path.match(/^\/uptime\/(\d+)$/);
+  const section = path.startsWith('/logs') ? 'logs' : path.startsWith('/uptime') ? 'uptime' : path.startsWith('/alerts') ? 'alerts' : 'hosts';
   let page;
   if (hostMatch) page = <Host id={hostMatch[1]} theme={theme} onUnauthorized={loggedOut} />;
-  else if (onLogs) page = <Logs onUnauthorized={loggedOut} />;
+  else if (checkMatch) page = <CheckDetail id={checkMatch[1]} theme={theme} onUnauthorized={loggedOut} />;
+  else if (section === 'logs') page = <Logs onUnauthorized={loggedOut} />;
+  else if (section === 'uptime') page = <Uptime onUnauthorized={loggedOut} />;
+  else if (section === 'alerts') page = <Alerts onUnauthorized={loggedOut} />;
   else page = <Overview onUnauthorized={loggedOut} />;
 
   const logout = async () => {
@@ -70,8 +82,9 @@ function App() {
       <header class="topbar">
         <Link href="/" class="brand"><Logo /> Ulmetry</Link>
         <nav>
-          <Link href="/" class={!onLogs ? 'active' : ''}>Hosts</Link>
-          <Link href="/logs" class={onLogs ? 'active' : ''}>Logs</Link>
+          {[['/', 'hosts', 'Hosts'], ['/logs', 'logs', 'Logs'], ['/uptime', 'uptime', 'Uptime'], ['/alerts', 'alerts', 'Alerts']].map(([href, key, label]) => (
+            <Link href={href} class={section === key ? 'active' : ''} aria-current={section === key ? 'page' : undefined}>{label}</Link>
+          ))}
         </nav>
         <span class="spacer" />
         <span class="who">{me.org.name} · {me.user.email}</span>

@@ -274,8 +274,11 @@ func (e *Engine) observeLog(r sqlstore.Rule) ([]observation, error) {
 	}
 	n := e.counters.Count(r.ID, c.window())
 	what := "matching log lines"
-	if c.Text != "" {
-		what = fmt.Sprintf("log lines matching %q", c.Text)
+	switch {
+	case strings.HasPrefix(c.Text, `"`): // already a quoted phrase
+		what = "log lines matching " + c.Text
+	case c.Text != "":
+		what = "log lines matching “" + c.Text + "”"
 	}
 	return []observation{{
 		instance: "count",

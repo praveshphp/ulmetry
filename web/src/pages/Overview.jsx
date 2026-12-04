@@ -5,6 +5,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { fmtAgo, fmtBytes, fmtNumber, fmtPercent, utilStatus } from '../format.js';
 import { Link } from '../router.jsx';
+import { useActiveAlerts } from './Alerts.jsx';
 
 const rank = { unknown: 0, good: 1, warning: 2, critical: 3 };
 
@@ -43,6 +44,7 @@ export function Overview({ onUnauthorized }) {
 
   return (
     <>
+      <FiringStrip />
       <div class="page-head">
         <h1>Hosts</h1>
         {error && <span class="error">Refresh failed: {error}</span>}
@@ -52,6 +54,7 @@ export function Overview({ onUnauthorized }) {
         <Stat value={online} label="Online" />
         <Stat value={hosts.length - online} label="Offline" />
         <Stat value={counts.warning + counts.critical} label="Need attention" />
+        <UptimeStat />
       </div>
       {hosts.length === 0 ? <NoHosts /> : (
         <div class="tiles">{hosts.map((h) => <HostTile key={h.id} h={h} />)}</div>
@@ -106,5 +109,42 @@ function NoHosts() {
       <p><code>ULM_SERVER=http://&lt;server&gt;:8080 ULM_API_KEY=ulm_… ulm-agent</code></p>
       <p class="muted">For local development: <code>make run-agent</code></p>
     </div>
+  );
+}
+
+// FiringStrip lists firing alerts above the hosts (hidden when all clear).
+function FiringStrip() {
+  const alerts = useActiveAlerts(15000);
+  const firing = (alerts || []).filter((a) => a.state === 'firing');
+  if (firing.length === 0) return null;
+  return (
+    <Link href="/alerts" class="card firing-strip" aria-label={`${firing.length} alerts firing`}>
+      <b>{firing.length} alert{firing.length > 1 ? 's' : ''} firing</b>
+      <ul>
+        {firing.slice(0, 4).map((a) => (
+          <li><span class={`status ${a.severity === 'critical' ? 'critical' : 'warning'}`}><span class="dot" />{a.rule}</span> <span class="muted">{a.summary}</span></li>
+        ))}
+        {firing.length > 4 && <li class="muted">and {firing.length - 4} more…</li>}
+      </ul>
+    </Link>
+  );
+}
+
+// UptimeStat summarises uptime checks (hidden when there are none).
+function UptimeStat() {
+  const [checks, setChecks] = useState(null);
+  useEffect(() => {
+    let timer;
+    const load = () => api.checks().then((r) => setChecks(r.checks)).catch(() => {}).finally(() => { timer = setTimeout(load, 15000); });
+    load();
+    return () => clearTimeout(timer);
+  }, []);
+  if (!checks || checks.length === 0) return null;
+  const down = checks.filter((c) => c.status === 'down').length;
+  return (
+    <Link href="/uptime" class="card stat">
+      <div class="value num">{checks.length - down}/{checks.length}</div>
+      <div class="label">{down ? <span class="text-critical">{down} check{down > 1 ? 's' : ''} down</span> : 'Checks up'}</div>
+    </Link>
   );
 }

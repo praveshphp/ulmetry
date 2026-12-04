@@ -219,6 +219,9 @@ func cleanErr(err error) string {
 		return "connection refused"
 	}
 	msg := err.Error()
+	if strings.Contains(msg, "actively refused") || strings.Contains(msg, "connection refused") {
+		return "connection refused" // Windows words it differently from Linux
+	}
 	// "Get \"https://x\": tls: ..." → "tls: ..."
 	if i := strings.Index(msg, "\": "); i >= 0 {
 		msg = msg[i+3:]

@@ -181,3 +181,32 @@ func TestPingLoopback(t *testing.T) {
 		t.Errorf("ping 127.0.0.1 = %+v", r)
 	}
 }
+
+// BenchmarkRecord1000Checks: scheduling + recording overhead for 1,000
+// checks with a no-op probe (network time excluded) — what one second of
+// the scheduler costs when every check is due.
+func BenchmarkRecord1000Checks(b *testing.B) {
+	ctx := context.Background()
+	dir := b.TempDir()
+	store, _ := sqlstore.Open(ctx, filepath.Join(dir, "config.db"))
+	defer store.Close()
+	org, _ := store.CreateOrg(ctx, "A", "a")
+	for i := 0; i < 1000; i++ {
+		store.CreateCheck(ctx, sqlstore.Check{OrgID: org.ID, Name: "c", Kind: "tcp", Target: "x:1", IntervalSeconds: 30, TimeoutSeconds: 5, FailuresToAlert: 2, Enabled: true})
+	}
+	m := metricstore.New(filepath.Join(dir, "data"), metricstore.Options{}, slog.New(slog.DiscardHandler))
+	defer m.Close()
+	s := NewService(store, m, NewProber(false), slog.New(slog.DiscardHandler))
+	s.probe = func(context.Context, sqlstore.Check) Result { return Result{OK: true, Duration: time.Millisecond} }
+	s.sync(ctx)
+	now := time.Now()
+	b.ResetTimer()
+	for b.Loop() {
+		now = now.Add(31 * time.Second)
+		s.now = func() time.Time { return now }
+		for _, c := range s.due() {
+			s.RunOnce(ctx, c)
+		}
+	}
+	b.ReportMetric(float64(b.Elapsed().Microseconds())/float64(b.N)/1000, "µs/check")
+}

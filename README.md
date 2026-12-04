@@ -1,6 +1,6 @@
 # Ulmetry
 
-A fast, self-hosted monitoring platform: host metrics and logs today; APM traces, uptime checks and alerts in later milestones. Two static Go binaries, with no external database. The design lives in [`docs/PLAN.md`](docs/PLAN.md) and the progress log in [`docs/CHANGELOG.md`](docs/CHANGELOG.md).
+A fast, self-hosted monitoring platform: host metrics, logs, uptime checks and alerts today; APM traces in a later milestone. Two static Go binaries, with no external database. The design lives in [`docs/PLAN.md`](docs/PLAN.md) and the progress log in [`docs/CHANGELOG.md`](docs/CHANGELOG.md).
 
 ## Quick start (local development on Windows + WSL2)
 
@@ -53,6 +53,28 @@ logs:
 ```
 
 The agent keeps read positions and its offline buffer in `state_dir` (default `/var/lib/ulmetry-agent`). Files that already exist when the agent starts are tailed from the end; files that appear later are read from the start.
+
+### Uptime checks and alerts
+
+**Uptime** checks websites (HTTP/HTTPS: status code, response time, optional "must contain" text, certificate expiry), ports (TCP) and hosts (ping) every 30 s to 5 min. A check counts as down after 2 failures in a row (configurable). Use **Test** in the editor to try a check before saving. Ticking "public" puts a check on the read-only status page at `/status/<org-slug>`; enable that page at the bottom of the Uptime page.
+
+**Alerts** evaluates every rule every 30 s. New organisations start with six rules: host down, high CPU, memory, disk, uptime check down, and TLS expiring within 14 days. Rules only record history until you attach a channel: add one under **Alerts → Channels**, press **Send test**, then tick it in each rule. Silences mute notifications during maintenance.
+
+| Channel | What you need |
+|---|---|
+| Telegram | a bot token from @BotFather and the chat ID (add the bot to the chat) |
+| Slack / Discord | an incoming-webhook URL |
+| Webhook | any URL; requests are signed with `X-Ulmetry-Signature: sha256=HMAC(secret, body)` |
+| Email | the server's SMTP settings (below), then recipient addresses per channel |
+
+Server settings for alerts:
+
+```bash
+ULM_SMTP_HOST=smtp.example.com ULM_SMTP_PORT=587 ULM_SMTP_USER=… ULM_SMTP_PASS=… ULM_SMTP_FROM=alerts@example.com \
+  ./bin/ulm-server serve -data ./data -public-url https://monitor.example.com
+```
+
+Channel secrets (bot tokens, webhook URLs) are encrypted with `ULM_SECRET_KEY`, or with `<data>/secret.key`, which is created on first start. Back that file up with the data folder: without it, saved channels can't be decrypted. Ping checks need unprivileged ICMP (`net.ipv4.ping_group_range`, on by default in Ubuntu) or `CAP_NET_RAW`. For a shared or SaaS server, start with `-checks-block-private` so checks can't probe internal addresses.
 
 ## Commands
 

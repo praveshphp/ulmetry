@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/smtp"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -81,7 +82,9 @@ type env struct {
 	now      time.Time
 }
 
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T) *env { return newEnvB(t) }
+
+func newEnvB(t testing.TB) *env {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -116,7 +119,7 @@ func newEnv(t *testing.T) *env {
 	return ev
 }
 
-func (e *env) rule(t *testing.T, r sqlstore.Rule) sqlstore.Rule {
+func (e *env) rule(t testing.TB, r sqlstore.Rule) sqlstore.Rule {
 	t.Helper()
 	r.OrgID, r.Enabled, r.ChannelIDs = e.org, true, []int64{e.channel}
 	if r.Severity == "" {
@@ -360,5 +363,36 @@ func TestChannelConfigSecrets(t *testing.T) {
 		if err := cfg.Validate(kind); err == nil {
 			t.Errorf("%s accepted %+v", kind, cfg)
 		}
+	}
+}
+
+// BenchmarkEvaluate1000Hosts: one evaluation round of a metric rule and a
+// host-down rule over 1,000 hosts (the engine runs this every 30 s).
+func BenchmarkEvaluate1000Hosts(b *testing.B) {
+
+	e := newEnvB(b)
+	ctx := context.Background()
+	err := e.metrics.Use(e.org, func(db *tsdb.DB) error {
+		app := db.AppenderV2(ctx)
+		for h := 0; h < 1000; h++ {
+			ls := labels.FromStrings("__name__", "system_cpu_usage_percent", "host", "web"+strconv.Itoa(h), "host_id", strconv.Itoa(h+1))
+			for s := -120; s <= 0; s += 10 {
+				app.Append(0, ls, 0, e.now.Add(time.Duration(s)*time.Second).UnixMilli(), float64(h%100), nil, nil, storage.AOptions{})
+			}
+		}
+		return app.Commit()
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	for h := 0; h < 1000; h++ {
+		e.reg.Observe(ctx, sqlstore.Host{OrgID: e.org, MachineID: "m" + strconv.Itoa(h), Hostname: "web" + strconv.Itoa(h), IntervalSeconds: 10, LastSeenAt: e.now})
+	}
+	e.rule(b, sqlstore.Rule{Name: "CPU", Kind: "metric", Config: `{"metric":"system_cpu_usage_percent","op":">","threshold":95}`, ForSeconds: 300})
+	e.rule(b, sqlstore.Rule{Name: "Down", Kind: "host_down", Config: `{"minutes":2}`})
+	e.engine.Evaluate(ctx)
+	b.ResetTimer()
+	for b.Loop() {
+		e.engine.Evaluate(ctx)
 	}
 }
