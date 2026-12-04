@@ -1,0 +1,27 @@
+// Log shipping between ulm-agent and ulm-server.
+//
+// Transport: POST /ingest/v1/logs over HTTP/2, body = zstd(protobuf(LogBatch)),
+// "Authorization: Bearer <ingest key>". The org comes from the key.
+syntax = "proto3";
+
+package ulmetry.v1;
+
+import "ulmetry/v1/metrics.proto";
+
+option go_package = "github.com/praveshphp/ulmetry/proto/ulmetry/v1;ulmetryv1";
+
+// One log line (or one multi-line entry such as a PHP stack trace).
+message LogEntry {
+  int64 timestamp_ns = 1;    // from the log line when parseable, else read time
+  string source = 2;         // file path, or "docker:<container name>"
+  string service = 3;        // from config or the container's compose service
+  string level = 4;          // "error", "warn", "info", "debug" or "" (unknown)
+  string message = 5;        // the line itself, at most 16 KiB
+  repeated Label fields = 6; // parsed fields, e.g. status=500, path=/checkout
+}
+
+message LogBatch {
+  HostInfo host = 1;
+  repeated LogEntry entries = 2;
+  uint64 seq = 3;
+}

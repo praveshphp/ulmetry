@@ -57,7 +57,7 @@ The agent (`ulm-agent`) is a single static Go binary that reads the kernel direc
 | Host metrics | `/proc/stat`, `/proc/meminfo`, `/proc/diskstats`, `/proc/net/dev`, `statfs` | 10 s | Parsed by hand, no gopsutil, so allocations stay near zero |
 | Processes | `/proc/<pid>/stat` | 30 s | Top 15 by CPU and by RAM only |
 | Docker | Docker Engine API over `/var/run/docker.sock` | 10 s | CPU, memory, network and restarts per container; container logs via the same socket |
-| Log files | fsnotify tailing with saved offsets | streamed | Handles rotation; built-in parsers for OpenLiteSpeed/Nginx access logs, PHP error log, JSON, plain text |
+| Log files | stat polling (1 s) with saved offsets | streamed | Handles rotation; built-in parsers for OpenLiteSpeed/Nginx access logs, PHP error log, JSON, plain text |
 | Local checks | TCP/HTTP probe from the host | 30 s | Optional, for services not reachable from the server |
 
 **Shipping**
@@ -172,7 +172,7 @@ The dashboard is a small single-page app compiled into the server binary (`go:em
 
 1. Overview: every host as a tile (CPU / RAM / disk colour), firing alerts, and uptime status at a glance
 2. Host detail: metric charts, top processes, containers, and that host's recent logs
-3. Logs: label filters (host, file, level, service) + text search, a histogram of matches over time, and live tail over WebSocket
+3. Logs: label filters (host, file, level, service) + text search, a histogram of matches over time, and live tail over Server-Sent Events
 4. APM: services → endpoints → traces waterfall (see APM section)
 5. Uptime: checks list with response-time charts and incident history
 6. Alerts: rules, channels, silences, alert history
@@ -184,7 +184,7 @@ The dashboard is a small single-page app compiled into the server binary (`go:em
 | --- | --- |
 | `GET /api/v1/metrics/query_range` | Metric series; supports a PromQL subset: `rate`, `sum by`, `avg`, `max`, `quantile` |
 | `GET /api/v1/logs/search` | Filters + text, newest first, cursor pagination |
-| `GET /api/v1/logs/tail` (WebSocket) | Live stream with filters |
+| `GET /api/v1/logs/tail` (Server-Sent Events) | Live stream with filters |
 | `GET /api/v1/apm/services`, `/endpoints`, `/traces/{id}` | APM views |
 | `GET/POST /api/v1/checks`, `/alerts`, `/hosts` | Configuration (CRUD) |
 
@@ -268,3 +268,7 @@ ulmetry/
 - Users (2026-12-04, milestone 1): a user belongs to exactly one org (users.org_id). Milestone 7 moves this to a memberships table for invites and multiple orgs per user
 - Agent filesystems (2026-12-04): read-only mounts are skipped (they always look 100% full), as are network filesystems (statfs on a dead mount can hang)
 - Free trial: 30 days after public launch; plans, limits and pricing managed from the super-admin backend
+- Live tail transport (2026-12-05, milestone 2): Server-Sent Events instead of WebSocket. Tail is one-way (server → browser); SSE needs only the standard library, works over HTTP/2 and reconnects by itself
+- Log file tailing (2026-12-05, milestone 2): the agent polls each file's size and inode every second instead of using fsnotify. Rotation (rename or copy-truncate) is detected reliably, it works on network filesystems where inotify does not, and it adds no dependency (Filebeat and Promtail work the same way)
+- Log text search (2026-12-05, milestone 2): search terms match whole words (case-insensitive for ASCII), and "quoted phrases" match exact text. Per-block bloom filters hold whole tokens, so substring search would have to decompress every block and could not meet the 1 s target (Loki and VictoriaLogs behave the same)
+- Log store layout (2026-12-05, milestone 2): a stream is one label set {host_id, host, service, source, level}. Each org has an in-memory head (searchable at once, bounded at 32 MB) protected by a WAL; every 5 min, or when the head is full, it is sealed into ≤1 MB zstd blocks, each with a token bloom filter, appended to hourly segment files and indexed in a per-org Pebble DB by (min time, stream). Blocks never span an hour bucket, so a time-range scan only needs to look 1 h before its start

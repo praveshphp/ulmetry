@@ -66,6 +66,8 @@ proto:
 	  --go-vtproto_opt=pool=$(MODULE)/proto/ulmetry/v1.Sample \
 	  --go-vtproto_opt=pool=$(MODULE)/proto/ulmetry/v1.Label \
 	  --go-vtproto_opt=pool=$(MODULE)/proto/ulmetry/v1.Process \
+	  --go-vtproto_opt=pool=$(MODULE)/proto/ulmetry/v1.LogBatch \
+	  --go-vtproto_opt=pool=$(MODULE)/proto/ulmetry/v1.LogEntry \
 	  proto/ulmetry/v1/*.proto
 
 ## release: static Linux binaries for amd64 + arm64 in dist/
