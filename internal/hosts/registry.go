@@ -131,6 +131,29 @@ func (r *Registry) Observe(ctx context.Context, h sqlstore.Host) (int64, error) 
 	return id, nil
 }
 
+// ObserveLogs is Observe for log batches, which don't carry the metrics
+// interval: a known host only gets its last-seen time bumped, and a host
+// seen for the first time is registered with the default 10 s interval
+// (its first metrics batch then fills in the real details).
+func (r *Registry) ObserveLogs(ctx context.Context, h sqlstore.Host) (int64, error) {
+	key := machineKey{h.OrgID, h.MachineID}
+	r.mu.Lock()
+	if e, ok := r.byMachine[key]; ok {
+		if h.LastSeenAt.After(e.live.LastSeen) {
+			e.live.LastSeen = h.LastSeenAt
+			r.dirty[e.live.HostID] = h.LastSeenAt
+		}
+		id := e.live.HostID
+		r.mu.Unlock()
+		return id, nil
+	}
+	r.mu.Unlock()
+	if h.IntervalSeconds <= 1 {
+		h.IntervalSeconds = 10
+	}
+	return r.Observe(ctx, h)
+}
+
 // sameDetails reports whether the descriptive fields match, i.e. whether
 // SQLite already has the current values.
 func sameDetails(a, b sqlstore.Host) bool {

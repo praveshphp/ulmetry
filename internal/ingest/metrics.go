@@ -4,7 +4,6 @@
 package ingest
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"log/slog"
@@ -14,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/klauspost/compress/zstd"
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/storage"
 	"github.com/prometheus/prometheus/tsdb"
@@ -22,7 +20,6 @@ import (
 	"github.com/praveshphp/ulmetry/internal/auth"
 	"github.com/praveshphp/ulmetry/internal/hosts"
 	"github.com/praveshphp/ulmetry/internal/store/metricstore"
-	"github.com/praveshphp/ulmetry/internal/store/sqlstore"
 	pb "github.com/praveshphp/ulmetry/proto/ulmetry/v1"
 )
 
@@ -42,101 +39,34 @@ const (
 
 // MetricsHandler serves POST /ingest/v1/metrics.
 type MetricsHandler struct {
-	keys    *auth.KeyCache
+	in      *payloads
 	hosts   *hosts.Registry
 	metrics *metricstore.Manager
 	log     *slog.Logger
-	dec     *zstd.Decoder
-
-	// Pools of reusable buffers. sync.Pool hands out a previously returned
-	// object when one is free (or calls New), which saves allocating
-	// fresh multi-KB buffers for every request.
-	bodyPool    sync.Pool
-	decodedPool sync.Pool
-	lblPool     sync.Pool
-
-	now func() time.Time // replaced in tests
+	lblPool sync.Pool        // reusable label builders
+	now     func() time.Time // replaced in tests
 }
 
 // NewMetricsHandler wires the handler to its dependencies.
 func NewMetricsHandler(keys *auth.KeyCache, reg *hosts.Registry, m *metricstore.Manager, log *slog.Logger) *MetricsHandler {
-	// One decoder serves all requests: DecodeAll is safe for concurrent use.
-	// WithDecoderMaxMemory rejects "zip bombs" that inflate past the limit.
-	dec, err := zstd.NewReader(nil,
-		zstd.WithDecoderConcurrency(0), // one decoder per CPU
-		zstd.WithDecoderMaxMemory(maxDecodedBytes),
-	)
-	if err != nil {
-		panic(err) // only fails on invalid options
-	}
-	h := &MetricsHandler{keys: keys, hosts: reg, metrics: m, log: log, dec: dec, now: time.Now}
-	h.bodyPool.New = func() any { return new(bytes.Buffer) }
-	h.decodedPool.New = func() any { b := make([]byte, 0, 64<<10); return &b }
+	h := &MetricsHandler{in: newPayloads(keys), hosts: reg, metrics: m, log: log, now: time.Now}
 	h.lblPool.New = func() any { b := labels.NewScratchBuilder(8); return &b }
 	return h
 }
 
-// httpError is an error with the HTTP status to answer with.
-type httpError struct {
-	status int
-	msg    string
-}
-
-func (e *httpError) Error() string { return e.msg }
-
-func fail(status int, msg string) error { return &httpError{status, msg} }
-
 func (h *MetricsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	resp, err := h.handle(r)
-	if err != nil {
-		var he *httpError
-		if errors.As(err, &he) {
-			http.Error(w, he.msg, he.status)
-			return
-		}
-		h.log.Error("ingest failed", "err", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-	out, _ := resp.MarshalVT()
-	w.Header().Set("Content-Type", "application/x-protobuf")
-	w.Write(out)
+	writeResponse(w, h.log, resp, err)
 }
 
 func (h *MetricsHandler) handle(r *http.Request) (*pb.IngestResponse, error) {
-	if r.Method != http.MethodPost {
-		return nil, fail(http.StatusMethodNotAllowed, "POST only")
-	}
-	// 1. Who is this? The org comes from the key, never from the payload.
-	key, ok := h.keys.Lookup(bearerToken(r))
-	if !ok || key.Kind != sqlstore.KindIngest {
-		return nil, fail(http.StatusUnauthorized, "invalid or missing ingest key")
+	// 1–2. Authenticate and read/decompress the body.
+	key, raw, release, err := h.in.read(r)
+	defer release()
+	if err != nil {
+		return nil, err
 	}
 
-	// 2. Read and decompress the body into pooled buffers.
-	body := h.bodyPool.Get().(*bytes.Buffer)
-	body.Reset()
-	defer h.bodyPool.Put(body)
-	if _, err := body.ReadFrom(http.MaxBytesReader(nil, r.Body, maxBodyBytes)); err != nil {
-		return nil, fail(http.StatusRequestEntityTooLarge, "body too large or unreadable")
-	}
-	raw := body.Bytes()
-	switch r.Header.Get("Content-Encoding") {
-	case "zstd":
-		bufp := h.decodedPool.Get().(*[]byte)
-		defer h.decodedPool.Put(bufp)
-		decoded, err := h.dec.DecodeAll(raw, (*bufp)[:0])
-		if err != nil {
-			return nil, fail(http.StatusBadRequest, "bad zstd payload")
-		}
-		*bufp = decoded // keep the grown buffer for reuse
-		raw = decoded
-	case "", "identity":
-	default:
-		return nil, fail(http.StatusUnsupportedMediaType, "unsupported Content-Encoding")
-	}
-
-	// 3. Decode Protobuf into a pooled message (vtprotobuf, no reflection).
 	batch := pb.MetricBatchFromVTPool()
 	defer batch.ReturnToVTPool()
 	if err := batch.UnmarshalVT(raw); err != nil {
@@ -147,15 +77,8 @@ func (h *MetricsHandler) handle(r *http.Request) (*pb.IngestResponse, error) {
 	}
 
 	// 4. Resolve the host (in memory unless it is new or changed).
-	hi := batch.Host
 	seen := h.now()
-	hostID, err := h.hosts.Observe(r.Context(), sqlstore.Host{
-		OrgID: key.OrgID, MachineID: hi.MachineId, Hostname: hi.Hostname,
-		OS: hi.Os, Kernel: hi.Kernel, Arch: hi.Arch, AgentVersion: hi.AgentVersion,
-		CPUCores: int(hi.CpuCores), MemTotalBytes: int64(hi.MemTotalBytes),
-		BootTime: hi.BootTimeUnix, IntervalSeconds: int(max(batch.IntervalSeconds, 1)),
-		LastSeenAt: seen,
-	})
+	hostID, err := h.hosts.Observe(r.Context(), hostRecord(key.OrgID, batch.Host, batch.IntervalSeconds, seen))
 	if err != nil {
 		return nil, err
 	}
@@ -172,21 +95,9 @@ func (h *MetricsHandler) handle(r *http.Request) (*pb.IngestResponse, error) {
 	return &pb.IngestResponse{ServerTimeMs: seen.UnixMilli(), AcceptedSamples: uint32(accepted)}, nil
 }
 
-func bearerToken(r *http.Request) string {
-	v := r.Header.Get("Authorization")
-	if t, ok := strings.CutPrefix(v, "Bearer "); ok {
-		return strings.TrimSpace(t)
-	}
-	return ""
-}
-
 func (h *MetricsHandler) validate(b *pb.MetricBatch) error {
-	hi := b.Host
-	if hi == nil || hi.MachineId == "" || hi.Hostname == "" {
-		return fail(http.StatusBadRequest, "host.machine_id and host.hostname are required")
-	}
-	if len(hi.Hostname) > maxHostnameLength || len(hi.MachineId) > maxHostnameLength {
-		return fail(http.StatusBadRequest, "host fields too long")
+	if err := validateHost(b.Host); err != nil {
+		return err
 	}
 	if len(b.Samples) > maxSamplesPerReq {
 		return fail(http.StatusRequestEntityTooLarge, "too many samples in one batch")

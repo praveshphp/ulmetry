@@ -19,6 +19,7 @@ import (
 	"github.com/praveshphp/ulmetry/internal/hosts"
 	"github.com/praveshphp/ulmetry/internal/ingest"
 	"github.com/praveshphp/ulmetry/internal/query"
+	"github.com/praveshphp/ulmetry/internal/store/logstore"
 	"github.com/praveshphp/ulmetry/internal/store/metricstore"
 	"github.com/praveshphp/ulmetry/internal/store/sqlstore"
 	"github.com/praveshphp/ulmetry/internal/version"
@@ -30,6 +31,7 @@ type Config struct {
 	DataDir       string        // e.g. /var/lib/ulmetry
 	Listen        string        // e.g. ":8080"
 	Retention     time.Duration // raw metric retention
+	LogRetention  time.Duration // log retention (default 7 days)
 	SecureCookies bool          // set when served over HTTPS
 	Log           *slog.Logger
 }
@@ -63,10 +65,14 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	registry := hosts.NewRegistry(store, log)
 	engine := query.NewEngine(metrics, log)
+	// The log manager seals and closes its stores when its Run job ends
+	// (see the background jobs below).
+	logs := logstore.NewManager(cfg.DataDir, logstore.Options{Retention: cfg.LogRetention}, log)
 
 	mux := http.NewServeMux()
 	mux.Handle("POST /ingest/v1/metrics", ingest.NewMetricsHandler(keys, registry, metrics, log))
-	api.New(store, auth.NewSessionCache(store, time.Minute), registry, engine, log, cfg.SecureCookies).Register(mux)
+	mux.Handle("POST /ingest/v1/logs", ingest.NewLogsHandler(keys, registry, logs, log))
+	api.New(store, auth.NewSessionCache(store, time.Minute), registry, engine, logs, log, cfg.SecureCookies).Register(mux)
 	mux.Handle("/", web.Handler())
 
 	srv := &http.Server{
@@ -100,6 +106,7 @@ func Run(ctx context.Context, cfg Config) error {
 	start(keys.Run)
 	start(func(ctx context.Context) { registry.RunFlusher(ctx, 10*time.Second) })
 	start(metrics.RunIdleCloser)
+	start(logs.Run)
 	start(func(ctx context.Context) { cleanSessions(ctx, store, log) })
 
 	ln, err := net.Listen("tcp", cfg.Listen)

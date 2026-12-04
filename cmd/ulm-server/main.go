@@ -98,6 +98,7 @@ func cmdServe(args []string) error {
 	data := dataFlag(fs)
 	listen := fs.String("listen", env("ULM_LISTEN", ":8080"), "listen address (env ULM_LISTEN)")
 	retention := fs.Duration("retention", 15*24*time.Hour, "raw metric retention")
+	logRetention := fs.Duration("log-retention", 7*24*time.Hour, "log retention")
 	secure := fs.Bool("secure-cookies", os.Getenv("ULM_SECURE_COOKIES") == "1", "mark cookies Secure (set when served over HTTPS)")
 	debug := fs.Bool("debug", false, "debug logging")
 	fs.Parse(args)
@@ -113,7 +114,7 @@ func cmdServe(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return server.Run(ctx, server.Config{
-		DataDir: *data, Listen: *listen, Retention: *retention, SecureCookies: *secure, Log: log,
+		DataDir: *data, Listen: *listen, Retention: *retention, LogRetention: *logRetention, SecureCookies: *secure, Log: log,
 	})
 }
 

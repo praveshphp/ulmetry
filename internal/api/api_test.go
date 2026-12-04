@@ -16,6 +16,7 @@ import (
 	"github.com/praveshphp/ulmetry/internal/auth"
 	"github.com/praveshphp/ulmetry/internal/hosts"
 	"github.com/praveshphp/ulmetry/internal/query"
+	"github.com/praveshphp/ulmetry/internal/store/logstore"
 	"github.com/praveshphp/ulmetry/internal/store/metricstore"
 	"github.com/praveshphp/ulmetry/internal/store/sqlstore"
 )
@@ -24,6 +25,7 @@ type testEnv struct {
 	srv   *httptest.Server
 	store *sqlstore.Store
 	reg   *hosts.Registry
+	logs  *logstore.Manager
 	orgA  int64
 	orgB  int64
 }
@@ -46,12 +48,14 @@ func newTestEnv(t *testing.T) *testEnv {
 	m := metricstore.New(filepath.Join(dir, "data"), metricstore.Options{}, log)
 	t.Cleanup(func() { m.Close() })
 	reg := hosts.NewRegistry(store, log)
-	api := New(store, auth.NewSessionCache(store, time.Minute), reg, query.NewEngine(m, log), log, false)
+	lm := logstore.NewManager(filepath.Join(dir, "data"), logstore.Options{}, log)
+	t.Cleanup(func() { lm.Close() })
+	api := New(store, auth.NewSessionCache(store, time.Minute), reg, query.NewEngine(m, log), lm, log, false)
 	mux := http.NewServeMux()
 	api.Register(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return &testEnv{srv: srv, store: store, reg: reg, orgA: a.ID, orgB: b.ID}
+	return &testEnv{srv: srv, store: store, reg: reg, logs: lm, orgA: a.ID, orgB: b.ID}
 }
 
 // login returns the session cookie value for the given user.

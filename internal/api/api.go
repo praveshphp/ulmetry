@@ -14,6 +14,7 @@ import (
 	"github.com/praveshphp/ulmetry/internal/auth"
 	"github.com/praveshphp/ulmetry/internal/hosts"
 	"github.com/praveshphp/ulmetry/internal/query"
+	"github.com/praveshphp/ulmetry/internal/store/logstore"
 	"github.com/praveshphp/ulmetry/internal/store/sqlstore"
 )
 
@@ -28,6 +29,7 @@ type API struct {
 	sessions *auth.SessionCache
 	hosts    *hosts.Registry
 	query    *query.Engine
+	logs     *logstore.Manager
 	log      *slog.Logger
 	// SecureCookies sets the Secure flag (cookie only sent over HTTPS).
 	// Off in local dev over plain http.
@@ -36,8 +38,8 @@ type API struct {
 }
 
 // New creates the API.
-func New(store *sqlstore.Store, sessions *auth.SessionCache, reg *hosts.Registry, q *query.Engine, log *slog.Logger, secureCookies bool) *API {
-	return &API{store: store, sessions: sessions, hosts: reg, query: q, log: log, secureCookies: secureCookies, now: time.Now}
+func New(store *sqlstore.Store, sessions *auth.SessionCache, reg *hosts.Registry, q *query.Engine, logs *logstore.Manager, log *slog.Logger, secureCookies bool) *API {
+	return &API{store: store, sessions: sessions, hosts: reg, query: q, logs: logs, log: log, secureCookies: secureCookies, now: time.Now}
 }
 
 // Register adds the API routes to mux. Patterns use Go's method + path
@@ -50,6 +52,10 @@ func (a *API) Register(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/hosts", a.requireSession(a.listHosts))
 	mux.Handle("GET /api/v1/hosts/{id}", a.requireSession(a.getHost))
 	mux.Handle("GET /api/v1/metrics/query_range", a.requireSession(a.queryRange))
+	mux.Handle("GET /api/v1/logs/search", a.requireSession(a.logsSearch))
+	mux.Handle("GET /api/v1/logs/histogram", a.requireSession(a.logsHistogram))
+	mux.Handle("GET /api/v1/logs/labels", a.requireSession(a.logsLabels))
+	mux.Handle("GET /api/v1/logs/tail", a.requireSession(a.logsTail))
 	// Unknown /api paths get a JSON 404 rather than the dashboard's HTML.
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no such endpoint")
