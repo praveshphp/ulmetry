@@ -66,4 +66,127 @@ CREATE TABLE hosts (
 	UNIQUE (org_id, machine_id)
 );
 `,
+	// 2: milestone 3 — uptime checks, incidents, alerting, status page.
+	`
+ALTER TABLE orgs ADD COLUMN status_page INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE orgs ADD COLUMN status_title TEXT NOT NULL DEFAULT '';
+ALTER TABLE orgs ADD COLUMN defaults_seeded INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE checks (
+	id                INTEGER PRIMARY KEY,
+	org_id            INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+	name              TEXT    NOT NULL,
+	kind              TEXT    NOT NULL CHECK (kind IN ('http', 'tcp', 'ping')),
+	target            TEXT    NOT NULL,
+	interval_seconds  INTEGER NOT NULL DEFAULT 60,
+	timeout_seconds   INTEGER NOT NULL DEFAULT 10,
+	http_method       TEXT    NOT NULL DEFAULT 'GET',
+	expected_status   TEXT    NOT NULL DEFAULT '200-399',
+	keyword           TEXT    NOT NULL DEFAULT '',
+	follow_redirects  INTEGER NOT NULL DEFAULT 1,
+	failures_to_alert INTEGER NOT NULL DEFAULT 2,
+	public            INTEGER NOT NULL DEFAULT 0,
+	enabled           INTEGER NOT NULL DEFAULT 1,
+	created_at        INTEGER NOT NULL
+);
+CREATE INDEX checks_org ON checks(org_id);
+
+-- An incident is one stretch of downtime of a check.
+CREATE TABLE incidents (
+	id         INTEGER PRIMARY KEY,
+	org_id     INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+	check_id   INTEGER NOT NULL REFERENCES checks(id) ON DELETE CASCADE,
+	started_at INTEGER NOT NULL,
+	ended_at   INTEGER,
+	error      TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX incidents_check ON incidents(check_id, started_at);
+
+-- config is the channel's settings as encrypted JSON (see internal/secrets).
+CREATE TABLE channels (
+	id         INTEGER PRIMARY KEY,
+	org_id     INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+	name       TEXT    NOT NULL,
+	kind       TEXT    NOT NULL CHECK (kind IN ('telegram', 'email', 'slack', 'discord', 'webhook')),
+	config     BLOB    NOT NULL,
+	created_at INTEGER NOT NULL
+);
+CREATE INDEX channels_org ON channels(org_id);
+
+-- config is plain JSON (no secrets), shaped by kind.
+CREATE TABLE alert_rules (
+	id             INTEGER PRIMARY KEY,
+	org_id         INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+	name           TEXT    NOT NULL,
+	kind           TEXT    NOT NULL CHECK (kind IN ('metric', 'host_down', 'log', 'uptime', 'tls')),
+	config         TEXT    NOT NULL DEFAULT '{}',
+	for_seconds    INTEGER NOT NULL DEFAULT 0,
+	repeat_seconds INTEGER NOT NULL DEFAULT 0,
+	severity       TEXT    NOT NULL DEFAULT 'critical' CHECK (severity IN ('warning', 'critical')),
+	enabled        INTEGER NOT NULL DEFAULT 1,
+	created_at     INTEGER NOT NULL
+);
+CREATE INDEX alert_rules_org ON alert_rules(org_id);
+
+CREATE TABLE rule_channels (
+	rule_id    INTEGER NOT NULL REFERENCES alert_rules(id) ON DELETE CASCADE,
+	channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+	PRIMARY KEY (rule_id, channel_id)
+);
+
+-- One row per pending or firing alert instance (e.g. rule 3 on host 7).
+CREATE TABLE alert_states (
+	org_id        INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+	rule_id       INTEGER NOT NULL REFERENCES alert_rules(id) ON DELETE CASCADE,
+	instance      TEXT    NOT NULL,
+	state         TEXT    NOT NULL CHECK (state IN ('pending', 'firing')),
+	since         INTEGER NOT NULL,
+	fired_at      INTEGER NOT NULL DEFAULT 0,
+	last_notified INTEGER NOT NULL DEFAULT 0,
+	value         REAL    NOT NULL DEFAULT 0,
+	summary       TEXT    NOT NULL DEFAULT '',
+	host_id       INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (rule_id, instance)
+);
+
+CREATE TABLE alert_events (
+	id        INTEGER PRIMARY KEY,
+	org_id    INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+	rule_id   INTEGER REFERENCES alert_rules(id) ON DELETE SET NULL,
+	rule_name TEXT    NOT NULL,
+	severity  TEXT    NOT NULL,
+	instance  TEXT    NOT NULL,
+	event     TEXT    NOT NULL CHECK (event IN ('firing', 'resolved', 'reminder')),
+	at        INTEGER NOT NULL,
+	value     REAL    NOT NULL DEFAULT 0,
+	summary   TEXT    NOT NULL DEFAULT '',
+	silenced  INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX alert_events_org ON alert_events(org_id, id);
+
+-- A silence mutes notifications for one rule and/or one host (0 = any).
+CREATE TABLE silences (
+	id         INTEGER PRIMARY KEY,
+	org_id     INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+	rule_id    INTEGER NOT NULL DEFAULT 0,
+	host_id    INTEGER NOT NULL DEFAULT 0,
+	reason     TEXT    NOT NULL DEFAULT '',
+	starts_at  INTEGER NOT NULL,
+	ends_at    INTEGER NOT NULL,
+	created_by TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX silences_org ON silences(org_id, ends_at);
+
+CREATE TABLE notifications (
+	id         INTEGER PRIMARY KEY,
+	org_id     INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+	channel_id INTEGER REFERENCES channels(id) ON DELETE SET NULL,
+	event_id   INTEGER REFERENCES alert_events(id) ON DELETE SET NULL,
+	status     TEXT    NOT NULL CHECK (status IN ('sent', 'failed')),
+	error      TEXT    NOT NULL DEFAULT '',
+	attempts   INTEGER NOT NULL DEFAULT 1,
+	at         INTEGER NOT NULL
+);
+CREATE INDEX notifications_org ON notifications(org_id, id);
+`,
 }

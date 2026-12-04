@@ -165,3 +165,20 @@ func BenchmarkQueryRange24h(b *testing.B) {
 		}
 	}
 }
+
+func TestQueryInstant(t *testing.T) {
+	e, m := newTestEngine(t)
+	end := time.Now().Truncate(time.Minute)
+	seed(t, m, 1, "system_load1", "web1", func(int) float64 { return 2 }, end)
+	seed(t, m, 1, "system_load1", "web2", func(int) float64 { return 7 }, end)
+	got, err := e.QueryInstant(context.Background(), 1, `avg_over_time(system_load1[$window]) > 5`, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Labels["host"] != "web2" || got[0].Value != 7 {
+		t.Errorf("got %+v", got)
+	}
+	if _, err := e.QueryInstant(context.Background(), 1, `sum(`, end); !errors.Is(err, ErrBadRequest) {
+		t.Errorf("bad query: %v", err)
+	}
+}

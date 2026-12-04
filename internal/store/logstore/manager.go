@@ -25,6 +25,11 @@ type Manager struct {
 	cache   *pebble.Cache
 	Hub     *Hub
 
+	// OnAppend, if set before use, is called with every stored batch (the
+	// alert engine counts log-match rules here). It runs in the ingest
+	// request, so it must be fast and must not keep recs.
+	OnAppend func(orgID int64, recs []Record)
+
 	mu     sync.Mutex
 	stores map[int64]*store
 	closed bool
@@ -85,6 +90,9 @@ func (m *Manager) Append(orgID int64, recs []Record) error {
 		return err
 	}
 	m.Hub.Publish(orgID, recs)
+	if m.OnAppend != nil {
+		m.OnAppend(orgID, recs)
+	}
 	return nil
 }
 

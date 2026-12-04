@@ -248,3 +248,47 @@ func ExpandWindow(q string, step time.Duration) string {
 func cacheKey(org int64, q string, start, end, step int64) string {
 	return fmt.Sprintf("%d\x00%d\x00%d\x00%d\x00%s", org, start, end, step, q)
 }
+
+// InstantSample is one series' value at a single point in time.
+type InstantSample struct {
+	Labels map[string]string
+	Value  float64
+}
+
+// QueryInstant evaluates qs at time t for one org (used by alert rules).
+// The same PromQL subset and limits apply as for range queries.
+func (e *Engine) QueryInstant(ctx context.Context, orgID int64, qs string, t time.Time) ([]InstantSample, error) {
+	if len(qs) == 0 || len(qs) > MaxQueryLength {
+		return nil, badRequest("query must be 1–%d characters", MaxQueryLength)
+	}
+	qs = ExpandWindow(qs, time.Minute)
+	if err := e.check(qs); err != nil {
+		return nil, err
+	}
+	var out []InstantSample
+	err := e.metrics.Use(orgID, func(db *tsdb.DB) error {
+		opts := promql.NewPrometheusQueryOpts(false, 0, nil)
+		q, err := e.engine.NewInstantQuery(ctx, db, opts, qs, t)
+		if err != nil {
+			return badRequest("%v", err)
+		}
+		defer q.Close()
+		r := q.Exec(ctx)
+		if r.Err != nil {
+			return classify(r.Err)
+		}
+		v, err := r.Vector()
+		if err != nil {
+			return badRequest("query must return a set of series (got %s)", r.Value.Type())
+		}
+		if len(v) > MaxSeries*4 {
+			return badRequest("query returned %d series; add filters", len(v))
+		}
+		out = make([]InstantSample, 0, len(v))
+		for _, s := range v {
+			out = append(out, InstantSample{Labels: s.Metric.Map(), Value: s.F})
+		}
+		return nil
+	})
+	return out, err
+}

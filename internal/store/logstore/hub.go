@@ -19,10 +19,7 @@ type Subscription struct {
 	C       chan Hit
 	Dropped atomic.Int64
 	org     int64
-	filter  streamFilter
-	text    textQuery
-	m       *matcher
-	mu      sync.Mutex // guards m (Publish may run from several ingest goroutines)
+	filter  *Filter
 }
 
 // NewHub returns an empty hub.
@@ -31,8 +28,7 @@ func NewHub() *Hub { return &Hub{subs: map[int64]map[*Subscription]struct{}{}} }
 // Subscribe starts a live tail for org with q's filters and text. Call
 // Unsubscribe when done.
 func (h *Hub) Subscribe(org int64, q Query) *Subscription {
-	s := &Subscription{C: make(chan Hit, 1000), org: org, filter: newStreamFilter(&q), text: parseText(q.Text)}
-	s.m = newMatcher(&s.text)
+	s := &Subscription{C: make(chan Hit, 1000), org: org, filter: NewFilter(q)}
 	h.mu.Lock()
 	if h.subs[org] == nil {
 		h.subs[org] = map[*Subscription]struct{}{}
@@ -69,18 +65,9 @@ func (h *Hub) Publish(org int64, recs []Record) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	for s := range h.subs[org] {
-		s.mu.Lock()
 		for i := range recs {
 			r := &recs[i]
-			if !s.filter.match(r.Labels) {
-				continue
-			}
-			fv := func(fn func([]byte)) {
-				for _, f := range r.Entry.Fields {
-					fn(bytesOf(f.Value))
-				}
-			}
-			if !s.m.match(bytesOf(r.Entry.Msg), fv) {
+			if !s.filter.Match(r) {
 				continue
 			}
 			// Non-blocking send: drop if the subscriber is behind.
@@ -90,6 +77,5 @@ func (h *Hub) Publish(org int64, recs []Record) {
 				s.Dropped.Add(1)
 			}
 		}
-		s.mu.Unlock()
 	}
 }
