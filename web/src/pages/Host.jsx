@@ -1,0 +1,192 @@
+// Host detail: facts, a time-range picker, metric charts, filesystems and
+// top processes.
+import { useEffect, useMemo, useState } from 'preact/hooks';
+import { api } from '../api.js';
+import { Chart } from '../components/Chart.jsx';
+import { fmtAgo, fmtBytes, fmtDuration, fmtPercent } from '../format.js';
+import { Link } from '../router.jsx';
+import { hostStatus } from './Overview.jsx';
+
+const RANGES = [
+  { key: '15m', seconds: 15 * 60 },
+  { key: '1h', seconds: 3600 },
+  { key: '6h', seconds: 6 * 3600 },
+  { key: '24h', seconds: 24 * 3600 },
+  { key: '7d', seconds: 7 * 86400 },
+];
+
+// Fixed colour per CPU mode / direction: colour follows the entity.
+const cpuModeColor = { user: '--series-1', system: '--series-2', iowait: '--series-3', steal: '--series-4' };
+const directionColor = { read: '--series-1', receive: '--series-1', write: '--series-2', transmit: '--series-2' };
+const loadColor = { '1 min': '--series-1', '5 min': '--series-2', '15 min': '--series-3' };
+
+export function Host({ id, theme, onUnauthorized }) {
+  const [host, setHost] = useState(null);
+  const [error, setError] = useState(null);
+  const [rangeKey, setRangeKey] = useState(() => localStorage.getItem('ulm.range') || '1h');
+  const [tick, setTick] = useState(0);
+
+  // Host facts, processes and filesystems: refresh every 10 s.
+  useEffect(() => {
+    let timer;
+    const load = () =>
+      api.host(id)
+        .then((h) => { setHost(h); setError(null); })
+        .catch((e) => (e.message === 'not logged in' ? onUnauthorized() : setError(e.message)))
+        .finally(() => { timer = setTimeout(load, 10000); });
+    load();
+    return () => clearTimeout(timer);
+  }, [id]);
+
+  // Charts refetch every 15 s (the server caches identical queries for 10 s).
+  useEffect(() => {
+    const t = setInterval(() => setTick((n) => n + 1), 15000);
+    return () => clearInterval(t);
+  }, []);
+
+  const range = useMemo(() => {
+    const seconds = RANGES.find((r) => r.key === rangeKey)?.seconds ?? 3600;
+    const end = Math.floor(Date.now() / 1000);
+    return { start: end - seconds, end };
+  }, [rangeKey, tick]);
+
+  const charts = useMemo(() => hostCharts(id), [id]);
+
+  const pickRange = (k) => { setRangeKey(k); localStorage.setItem('ulm.range', k); };
+
+  if (error && !host) return <div class="card empty">Couldn’t load host: {error} · <Link href="/">Back to hosts</Link></div>;
+  if (!host) return <div class="muted">Loading…</div>;
+
+  const st = hostStatus(host);
+  const uptime = host.boot_time ? Date.now() / 1000 - host.boot_time : null;
+
+  return (
+    <>
+      <div class="page-head">
+        <Link href="/" class="muted">Hosts</Link><span class="muted">/</span>
+        <h1>{host.hostname}</h1>
+        <span class={`status ${st.key}`}><span class="dot" />{st.label}</span>
+      </div>
+      <div class="facts">
+        <span>Last seen <b>{fmtAgo(host.last_seen_at)}</b></span>
+        <span>Kernel <b>{host.kernel || '–'}</b></span>
+        <span>CPU <b>{host.cpu_cores} cores</b> ({host.arch})</span>
+        <span>RAM <b>{fmtBytes(host.mem_total_bytes)}</b></span>
+        <span>Uptime <b>{fmtDuration(uptime)}</b></span>
+        <span>Agent <b>{host.agent_version}</b></span>
+      </div>
+
+      <div class="filters">
+        <div class="seg" role="group" aria-label="Time range">
+          {RANGES.map((r) => (
+            <button class={r.key === rangeKey ? 'on' : ''} aria-pressed={r.key === rangeKey} onClick={() => pickRange(r.key)}>{r.key}</button>
+          ))}
+        </div>
+        <span class="muted" style="font-size:12px">Auto-refresh 15 s</span>
+      </div>
+
+      <div class="charts">
+        {charts.map((c) => <Chart key={c.title} {...c} range={range} refreshKey={tick} theme={theme} />)}
+      </div>
+
+      <Filesystems list={host.filesystems} />
+      <Processes list={host.processes} at={host.processes_at} />
+    </>
+  );
+}
+
+// hostCharts defines the charts for one host. $window is expanded by the
+// server to the chart's step (min 30 s), so each point averages its bucket.
+function hostCharts(id) {
+  const h = `host_id="${id}"`;
+  return [
+    {
+      title: 'CPU usage', subtitle: '% of all cores', unit: 'percent', yMax: 100,
+      queries: [{ query: `avg_over_time(system_cpu_percent{${h},mode=~"user|system|iowait|steal"}[$window])`, label: (l) => l.mode }],
+      colorFor: (name) => cpuModeColor[name] || '--series-5',
+    },
+    {
+      title: 'Memory used', subtitle: '% of RAM', unit: 'percent', yMax: 100,
+      queries: [{ query: `avg_over_time(system_memory_used_percent{${h}}[$window])`, label: () => 'used' }],
+    },
+    {
+      title: 'Load average', unit: 'number',
+      queries: [
+        { query: `avg_over_time(system_load1{${h}}[$window])`, label: () => '1 min' },
+        { query: `avg_over_time(system_load5{${h}}[$window])`, label: () => '5 min' },
+        { query: `avg_over_time(system_load15{${h}}[$window])`, label: () => '15 min' },
+      ],
+      colorFor: (name) => loadColor[name],
+    },
+    {
+      title: 'Disk I/O', subtitle: 'all disks', unit: 'rate',
+      queries: [
+        { query: `sum(avg_over_time(system_disk_read_bytes_per_second{${h}}[$window]))`, label: () => 'read' },
+        { query: `sum(avg_over_time(system_disk_write_bytes_per_second{${h}}[$window]))`, label: () => 'write' },
+      ],
+      colorFor: (name) => directionColor[name],
+    },
+    {
+      title: 'Network', subtitle: 'all interfaces', unit: 'rate',
+      queries: [
+        { query: `sum(avg_over_time(system_network_receive_bytes_per_second{${h}}[$window]))`, label: () => 'receive' },
+        { query: `sum(avg_over_time(system_network_transmit_bytes_per_second{${h}}[$window]))`, label: () => 'transmit' },
+      ],
+      colorFor: (name) => directionColor[name],
+    },
+    {
+      title: 'Filesystem used', subtitle: '% per mount', unit: 'percent', yMax: 100,
+      queries: [{ query: `max_over_time(system_filesystem_used_percent{${h}}[$window])`, label: (l) => l.mountpoint }],
+    },
+  ];
+}
+
+function Filesystems({ list }) {
+  if (!list.length) return null;
+  return (
+    <div class="card table-card">
+      <h2>Filesystems</h2>
+      <table>
+        <thead><tr><th>Mount</th><th>Device</th><th>Type</th><th class="r">Size</th><th class="r">Used</th><th class="r">Used %</th></tr></thead>
+        <tbody>
+          {list.map((f) => (
+            <tr>
+              <td>{f.mountpoint}</td><td class="muted">{f.device}</td><td class="muted">{f.fstype}</td>
+              <td class="r">{fmtBytes(f.size_bytes)}</td><td class="r">{fmtBytes(f.used_bytes)}</td><td class="r">{fmtPercent(f.used_percent)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Processes({ list, at }) {
+  const [sortBy, setSortBy] = useState('cpu_percent');
+  const rows = [...list].sort((a, b) => b[sortBy] - a[sortBy]);
+  const th = (key, label) => (
+    <th class="r"><button class="btn ghost" style="padding:0 4px;font-size:12px;font-weight:inherit" aria-pressed={sortBy === key} onClick={() => setSortBy(key)}>
+      {label}{sortBy === key ? ' ↓' : ''}
+    </button></th>
+  );
+  return (
+    <div class="card table-card">
+      <h2>Top processes <span class="muted" style="font-weight:400;font-size:12px">{at ? `updated ${fmtAgo(at)}` : 'waiting for the first sample (every 30 s)'}</span></h2>
+      {rows.length > 0 && (
+        <table>
+          <thead><tr><th class="r">PID</th><th>Name</th>{th('cpu_percent', 'CPU %')}{th('rss_bytes', 'Memory')}<th class="r">Mem %</th><th class="r">Threads</th><th>State</th><th>UID</th><th>Command</th></tr></thead>
+          <tbody>
+            {rows.map((p) => (
+              <tr>
+                <td class="r">{p.pid}</td><td>{p.name}</td><td class="r">{fmtPercent(p.cpu_percent)}</td>
+                <td class="r">{fmtBytes(p.rss_bytes)}</td><td class="r">{fmtPercent(p.mem_percent)}</td>
+                <td class="r">{p.threads}</td><td>{p.state}</td><td class="muted">{p.uid}</td>
+                <td class="cmd" title={p.cmdline}>{p.cmdline || <span class="muted">[{p.name}]</span>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}

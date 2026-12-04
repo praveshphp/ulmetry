@@ -1,0 +1,110 @@
+// Overview: one tile per host with CPU / RAM / disk meters, refreshed every
+// 10 s. Tile values come from the server's in-memory host registry, so this
+// page never queries the TSDB.
+import { useEffect, useState } from 'preact/hooks';
+import { api } from '../api.js';
+import { fmtAgo, fmtBytes, fmtNumber, fmtPercent, utilStatus } from '../format.js';
+import { Link } from '../router.jsx';
+
+const rank = { unknown: 0, good: 1, warning: 2, critical: 3 };
+
+// hostStatus is the worst of CPU / RAM / disk, or offline.
+export function hostStatus(h) {
+  if (!h.online) return { key: 'offline', label: 'Offline' };
+  let worst = { key: 'good', label: 'Healthy' };
+  for (const v of [h.cpu_percent, h.mem_percent, h.disk_percent]) {
+    const s = utilStatus(v);
+    if (rank[s.key] > rank[worst.key]) worst = { key: s.key, label: s.key === 'critical' ? 'Critical' : 'Warning' };
+  }
+  return worst;
+}
+
+export function Overview({ onUnauthorized }) {
+  const [hosts, setHosts] = useState(null);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    let timer;
+    const load = () =>
+      api.hosts()
+        .then((r) => { setHosts(r.hosts); setError(null); })
+        .catch((e) => (e.name === 'UnauthorizedError' || e.message === 'not logged in' ? onUnauthorized() : setError(e.message)))
+        .finally(() => { timer = setTimeout(load, 10000); });
+    load();
+    return () => clearTimeout(timer);
+  }, []);
+
+  if (error && !hosts) return <div class="card empty">Couldn’t load hosts: {error}</div>;
+  if (!hosts) return <div class="muted">Loading…</div>;
+
+  const online = hosts.filter((h) => h.online).length;
+  const counts = { critical: 0, warning: 0 };
+  hosts.forEach((h) => { const s = hostStatus(h).key; if (s in counts) counts[s]++; });
+
+  return (
+    <>
+      <div class="page-head">
+        <h1>Hosts</h1>
+        {error && <span class="error">Refresh failed: {error}</span>}
+      </div>
+      <div class="summary">
+        <Stat value={hosts.length} label="Hosts" />
+        <Stat value={online} label="Online" />
+        <Stat value={hosts.length - online} label="Offline" />
+        <Stat value={counts.warning + counts.critical} label="Need attention" />
+      </div>
+      {hosts.length === 0 ? <NoHosts /> : (
+        <div class="tiles">{hosts.map((h) => <HostTile key={h.id} h={h} />)}</div>
+      )}
+    </>
+  );
+}
+
+function Stat({ value, label }) {
+  return <div class="card stat"><div class="value num">{value}</div><div class="label">{label}</div></div>;
+}
+
+function HostTile({ h }) {
+  const st = hostStatus(h);
+  return (
+    <Link href={`/hosts/${h.id}`} class={`card tile ${st.key}`}>
+      <div class="tile-head">
+        <span class="name" title={h.hostname}>{h.hostname}</span>
+        <span class={`status ${st.key}`}><span class="dot" />{st.label}</span>
+      </div>
+      <Meter label="CPU" value={h.cpu_percent} />
+      <Meter label="RAM" value={h.mem_percent} />
+      <Meter label="Disk" value={h.disk_percent} />
+      <div class="meta">
+        {h.online
+          ? <>Load {fmtNumber(h.load1)} · {h.cpu_cores} cores · {fmtBytes(h.mem_total_bytes, 0)} RAM</>
+          : <>Last seen {fmtAgo(h.last_seen_at)}</>}
+      </div>
+    </Link>
+  );
+}
+
+// Meter: a value bar coloured by status. The number is always shown, so
+// the colour is never the only signal.
+function Meter({ label, value }) {
+  const st = utilStatus(value);
+  const width = value == null ? 0 : Math.max(0, Math.min(100, value));
+  return (
+    <div class="meter" aria-label={`${label} ${fmtPercent(value)} (${st.label})`}>
+      <span class="label">{label}</span>
+      <span class="track"><span class={`fill ${st.key}`} style={{ width: `${width}%`, display: 'block' }} /></span>
+      <span class="val">{fmtPercent(value)}</span>
+    </div>
+  );
+}
+
+function NoHosts() {
+  return (
+    <div class="card empty help">
+      <p><b>No hosts are reporting yet.</b></p>
+      <p class="muted">Start an agent with your ingest key (from <code>ulm-server init</code> or <code>ulm-server key create</code>):</p>
+      <p><code>ULM_SERVER=http://&lt;server&gt;:8080 ULM_API_KEY=ulm_… ulm-agent</code></p>
+      <p class="muted">For local development: <code>make run-agent</code></p>
+    </div>
+  );
+}
