@@ -1,0 +1,102 @@
+// Package config loads the agent's YAML config file and env overrides.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/url"
+	"os"
+	"time"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// Config is the agent configuration. Example file: deploy/dev/agent.yaml.
+type Config struct {
+	// Server is the base URL of ulm-server, e.g. https://ingest.aivapour.com.
+	Server string `yaml:"server"`
+	// APIKey is the org's ingest key. Prefer the ULM_API_KEY env var so the
+	// key does not sit in a file.
+	APIKey string `yaml:"api_key"`
+	// Hostname overrides os.Hostname() as the display name.
+	Hostname string `yaml:"hostname"`
+
+	Interval        time.Duration `yaml:"interval"`         // host metrics, default 10s
+	ProcessInterval time.Duration `yaml:"process_interval"` // top processes, default 30s
+	TopProcesses    int           `yaml:"top_processes"`    // per ranking, default 15
+
+	// ProcRoot / SysRoot let the agent read a host's /proc from inside a
+	// container (e.g. /host/proc). Defaults: /proc and /sys.
+	ProcRoot string `yaml:"proc_root"`
+	SysRoot  string `yaml:"sys_root"`
+
+	// BufferMaxBytes caps the in-memory queue of unsent batches while the
+	// server is unreachable. Oldest batches are dropped first.
+	BufferMaxBytes int `yaml:"buffer_max_bytes"`
+}
+
+// Defaults returns a Config with every optional field filled in.
+func Defaults() Config {
+	return Config{
+		Interval:        10 * time.Second,
+		ProcessInterval: 30 * time.Second,
+		TopProcesses:    15,
+		ProcRoot:        "/proc",
+		SysRoot:         "/sys",
+		BufferMaxBytes:  4 << 20, // 4 MiB ≈ several hours of batches
+	}
+}
+
+// Load reads the YAML file at path (if it exists) on top of the defaults,
+// then applies env overrides: ULM_SERVER, ULM_API_KEY, ULM_HOSTNAME.
+// A missing file is fine when the env vars supply the required fields.
+func Load(path string) (Config, error) {
+	cfg := Defaults()
+	if path != "" {
+		data, err := os.ReadFile(path)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			// no file: rely on env vars
+		case err != nil:
+			return cfg, err
+		default:
+			if err := yaml.Unmarshal(data, &cfg); err != nil {
+				return cfg, fmt.Errorf("parse %s: %w", path, err)
+			}
+		}
+	}
+	if v := os.Getenv("ULM_SERVER"); v != "" {
+		cfg.Server = v
+	}
+	if v := os.Getenv("ULM_API_KEY"); v != "" {
+		cfg.APIKey = v
+	}
+	if v := os.Getenv("ULM_HOSTNAME"); v != "" {
+		cfg.Hostname = v
+	}
+	return cfg, cfg.validate()
+}
+
+func (c *Config) validate() error {
+	if c.Server == "" {
+		return errors.New("server URL is required (config 'server' or ULM_SERVER)")
+	}
+	u, err := url.Parse(c.Server)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("server %q must be an http:// or https:// URL", c.Server)
+	}
+	if c.APIKey == "" {
+		return errors.New("API key is required (config 'api_key' or ULM_API_KEY)")
+	}
+	if c.Interval < time.Second {
+		return fmt.Errorf("interval %s is too short (minimum 1s)", c.Interval)
+	}
+	if c.ProcessInterval < c.Interval {
+		c.ProcessInterval = c.Interval
+	}
+	if c.TopProcesses < 0 {
+		c.TopProcesses = 0
+	}
+	return nil
+}
