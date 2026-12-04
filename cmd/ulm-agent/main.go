@@ -1,5 +1,5 @@
-// Command ulm-agent collects host metrics from /proc and ships them to
-// ulm-server every interval.
+// Command ulm-agent collects host metrics from /proc and logs from files
+// and Docker containers, and ships them to ulm-server.
 //
 //	ulm-agent -config /etc/ulmetry/agent.yaml
 package main
@@ -11,13 +11,21 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"sync"
 	"syscall"
 	"time"
 
+	// Embeds the IANA time zone database (~450 KB), so PHP log timestamps
+	// like "Europe/Berlin" parse even on minimal hosts without tzdata.
+	_ "time/tzdata"
+
 	"github.com/praveshphp/ulmetry/internal/agent/config"
+	"github.com/praveshphp/ulmetry/internal/agent/diskqueue"
 	"github.com/praveshphp/ulmetry/internal/agent/host"
+	"github.com/praveshphp/ulmetry/internal/agent/logs"
 	"github.com/praveshphp/ulmetry/internal/agent/proc"
 	"github.com/praveshphp/ulmetry/internal/agent/procfs"
 	"github.com/praveshphp/ulmetry/internal/agent/ship"
@@ -47,8 +55,7 @@ func main() {
 		debug.SetMemoryLimit(12 << 20)
 	}
 
-	// ctx is cancelled on Ctrl+C or `systemctl stop` (SIGTERM), which ends
-	// the main loop cleanly.
+	// ctx is cancelled on Ctrl+C or `systemctl stop` (SIGTERM).
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -58,22 +65,43 @@ func main() {
 	}
 }
 
-// agent bundles the collectors and the shipper for the main loop.
+// agent bundles the metrics collectors and shared host info.
 type agent struct {
 	cfg      config.Config
 	log      *slog.Logger
 	hostC    *host.Collector
 	procC    *proc.Collector
 	shipper  *ship.Shipper
-	info     *pb.HostInfo
 	lastProc time.Time
+	seq      uint64
+
+	infoMu sync.Mutex // guards info: read by the log collector goroutine
+	info   *pb.HostInfo
 }
 
+// sink adapts the shipper to the log collector's interface.
+type sink struct{ s *ship.Shipper }
+
+func (k sink) EnqueueLogs(b *pb.LogBatch) error { return k.s.Enqueue(ship.LogsPath, b) }
+
 func run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
-	shipper, err := ship.New(cfg.Server, cfg.APIKey, cfg.BufferMaxBytes, log)
+	// The spill queue is optional: without a writable state dir the agent
+	// still runs, keeping only the in-memory buffer.
+	var spill *diskqueue.Queue
+	if err := os.MkdirAll(cfg.StateDir, 0o750); err != nil {
+		log.Warn("state dir unavailable: no disk buffer, log positions not saved", "dir", cfg.StateDir, "err", err)
+	} else if spill, err = diskqueue.Open(filepath.Join(cfg.StateDir, "spill"), cfg.SpillMaxBytes); err != nil {
+		log.Warn("disk buffer unavailable", "err", err)
+		spill = nil
+	}
+	if spill != nil {
+		defer spill.Close()
+	}
+	shipper, err := ship.New(cfg.Server, cfg.APIKey, cfg.BufferMaxBytes, spill, log)
 	if err != nil {
 		return err
 	}
+
 	// Each collector gets its own FS because FS reuses one read buffer.
 	hostFS := procfs.NewFS(cfg.ProcRoot, cfg.SysRoot)
 	a := &agent{
@@ -83,75 +111,128 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		procC:   proc.New(procfs.NewFS(cfg.ProcRoot, cfg.SysRoot), cfg.TopProcesses),
 		shipper: shipper,
 	}
-
-	// Prime the counters so the first real round already has rates.
 	now := time.Now()
-	a.hostC.Collect(now)
+	a.hostC.Collect(now) // prime counters so the first round has rates
 	if cfg.TopProcesses > 0 {
 		if _, err := a.procC.Collect(now, 0); err != nil {
 			log.Warn("process scan failed", "err", err)
 		}
 	}
-	a.info = a.hostInfo(hostFS)
+	a.info = a.buildHostInfo(hostFS)
 	log.Info("ulm-agent started", "version", version.Version, "server", cfg.Server,
-		"host", a.info.Hostname, "interval", cfg.Interval)
+		"host", a.info.Hostname, "interval", cfg.Interval, "log_files", len(cfg.Logs.Files), "docker", cfg.DockerEnabled())
 
+	// The shipper outlives the collectors: on shutdown the collectors send
+	// their last batches first, then the shipper spills what's unsent.
+	shipCtx, stopShip := context.WithCancel(context.Background())
+	var shipWG sync.WaitGroup
+	shipWG.Add(1)
+	go func() {
+		defer shipWG.Done()
+		shipper.Run(shipCtx)
+	}()
+	defer func() {
+		stopShip()
+		shipWG.Wait()
+	}()
+
+	var wg sync.WaitGroup
+	if lc := a.logCollector(ctx, log); lc != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			lc.Run(ctx)
+		}()
+	}
+	a.metricsLoop(ctx, now)
+	wg.Wait()
+	log.Info("shutting down")
+	return nil
+}
+
+// logCollector builds the log pipeline, or returns nil when no logs are
+// configured. Docker followers start here, tied to ctx.
+func (a *agent) logCollector(ctx context.Context, log *slog.Logger) *logs.Collector {
+	pos := logs.LoadPositions(filepath.Join(a.cfg.StateDir, "positions.json"))
+	lc := &logs.Collector{Pos: pos, Sink: sink{a.shipper}, Host: a.hostInfo, Log: log}
+	if len(a.cfg.Logs.Files) > 0 {
+		lc.Tailer = logs.NewTailer(a.cfg.Logs.Files, pos, log)
+	}
+	if a.cfg.DockerEnabled() {
+		lc.Docker = logs.NewDocker(a.cfg.Logs.Docker.Socket, pos, log)
+		go lc.Docker.Run(ctx)
+	}
+	if lc.Tailer == nil && lc.Docker == nil {
+		return nil
+	}
+	return lc
+}
+
+// metricsLoop collects host metrics every interval until ctx ends.
+func (a *agent) metricsLoop(ctx context.Context, start time.Time) {
 	// Align rounds to wall-clock multiples of the interval (…:00, :10, :20)
 	// so charts from different hosts line up.
-	wait := time.Until(now.Truncate(cfg.Interval).Add(cfg.Interval))
+	wait := time.Until(start.Truncate(a.cfg.Interval).Add(a.cfg.Interval))
 	select {
 	case <-ctx.Done():
-		return nil
+		return
 	case <-time.After(wait):
 	}
-
-	ticker := time.NewTicker(cfg.Interval)
+	ticker := time.NewTicker(a.cfg.Interval)
 	defer ticker.Stop()
-	a.round(ctx, time.Now())
+	a.round(time.Now())
 	for {
 		// select blocks until one of the channels is ready.
 		select {
 		case <-ctx.Done():
-			log.Info("shutting down")
-			return nil
+			return
 		case t := <-ticker.C:
-			a.round(ctx, t)
+			a.round(t)
 		}
 	}
 }
 
-// round collects one batch and tries to send everything queued.
-func (a *agent) round(ctx context.Context, now time.Time) {
-	batch := &pb.MetricBatch{
-		Host:            a.info,
-		TimestampMs:     now.UnixMilli(),
-		Samples:         a.hostC.Collect(now),
-		IntervalSeconds: uint32(a.cfg.Interval / time.Second),
-	}
+// round collects one metrics batch and queues it for the shipper.
+func (a *agent) round(now time.Time) {
+	samples := a.hostC.Collect(now)
+	a.infoMu.Lock()
 	a.info.MemTotalBytes = a.hostC.LastMem().Total
+	a.infoMu.Unlock()
 
+	a.seq++
+	batch := &pb.MetricBatch{
+		Host:            a.hostInfo(),
+		TimestampMs:     now.UnixMilli(),
+		Samples:         samples,
+		IntervalSeconds: uint32(a.cfg.Interval / time.Second),
+		Seq:             a.seq,
+	}
 	if a.cfg.TopProcesses > 0 && now.Sub(a.lastProc) >= a.cfg.ProcessInterval {
-		procs, err := a.procC.Collect(now, a.info.MemTotalBytes)
+		procs, err := a.procC.Collect(now, batch.Host.MemTotalBytes)
 		if err != nil {
 			a.log.Warn("process scan failed", "err", err)
 		}
 		batch.Processes = procs
 		a.lastProc = now
 	}
-
-	if err := a.shipper.Enqueue(batch); err != nil {
-		a.log.Error("enqueue", "err", err)
-		return
-	}
-	// Bound the flush so a slow server can't delay the next round.
-	flushCtx, cancel := context.WithTimeout(ctx, a.cfg.Interval)
-	defer cancel()
-	if _, err := a.shipper.Flush(flushCtx); err != nil {
-		a.log.Warn("send failed, will retry", "err", err, "pending", a.shipper.Pending(), "dropped", a.shipper.Dropped())
+	if err := a.shipper.Enqueue(ship.MetricsPath, batch); err != nil {
+		a.log.Error("enqueue metrics", "err", err)
 	}
 }
 
-func (a *agent) hostInfo(fs *procfs.FS) *pb.HostInfo {
+// hostInfo returns a fresh copy of the host info, safe to hand to another
+// goroutine (protobuf messages must not be copied by value).
+func (a *agent) hostInfo() *pb.HostInfo {
+	a.infoMu.Lock()
+	defer a.infoMu.Unlock()
+	i := a.info
+	return &pb.HostInfo{
+		Hostname: i.Hostname, MachineId: i.MachineId, Os: i.Os, Kernel: i.Kernel, Arch: i.Arch,
+		AgentVersion: i.AgentVersion, CpuCores: i.CpuCores, MemTotalBytes: i.MemTotalBytes, BootTimeUnix: i.BootTimeUnix,
+	}
+}
+
+func (a *agent) buildHostInfo(fs *procfs.FS) *pb.HostInfo {
 	hostname := a.cfg.Hostname
 	if hostname == "" {
 		hostname, _ = os.Hostname()

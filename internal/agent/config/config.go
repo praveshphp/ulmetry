@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/praveshphp/ulmetry/internal/agent/logs"
 )
 
 // Config is the agent configuration. Example file: deploy/dev/agent.yaml.
@@ -31,9 +33,30 @@ type Config struct {
 	ProcRoot string `yaml:"proc_root"`
 	SysRoot  string `yaml:"sys_root"`
 
-	// BufferMaxBytes caps the in-memory queue of unsent batches while the
-	// server is unreachable. Oldest batches are dropped first.
+	// BufferMaxBytes caps the in-memory queue of unsent batches. Beyond it
+	// the oldest batches spill to disk (see SpillMaxBytes).
 	BufferMaxBytes int `yaml:"buffer_max_bytes"`
+
+	// StateDir holds log read positions and the spill queue.
+	StateDir string `yaml:"state_dir"`
+	// SpillMaxBytes caps the on-disk queue used while the server is down
+	// (default 200 MB); past it, the oldest data is dropped.
+	SpillMaxBytes int64 `yaml:"spill_max_bytes"`
+
+	Logs LogsConfig `yaml:"logs"`
+}
+
+// LogsConfig selects the logs to ship.
+type LogsConfig struct {
+	Files  []logs.FileConfig `yaml:"files"`
+	Docker DockerConfig      `yaml:"docker"`
+}
+
+// DockerConfig controls container log shipping. Enabled unset means
+// "auto": on when the socket exists.
+type DockerConfig struct {
+	Enabled *bool  `yaml:"enabled"`
+	Socket  string `yaml:"socket"`
 }
 
 // Defaults returns a Config with every optional field filled in.
@@ -44,7 +67,10 @@ func Defaults() Config {
 		TopProcesses:    15,
 		ProcRoot:        "/proc",
 		SysRoot:         "/sys",
-		BufferMaxBytes:  4 << 20, // 4 MiB ≈ several hours of batches
+		BufferMaxBytes:  4 << 20, // 4 MiB in memory, then spill to disk
+		StateDir:        "/var/lib/ulmetry-agent",
+		SpillMaxBytes:   200 << 20,
+		Logs:            LogsConfig{Docker: DockerConfig{Socket: "/var/run/docker.sock"}},
 	}
 }
 
@@ -75,7 +101,19 @@ func Load(path string) (Config, error) {
 	if v := os.Getenv("ULM_HOSTNAME"); v != "" {
 		cfg.Hostname = v
 	}
+	if v := os.Getenv("ULM_STATE_DIR"); v != "" {
+		cfg.StateDir = v
+	}
 	return cfg, cfg.validate()
+}
+
+// DockerEnabled resolves the docker "auto" setting.
+func (c *Config) DockerEnabled() bool {
+	if c.Logs.Docker.Enabled != nil {
+		return *c.Logs.Docker.Enabled
+	}
+	_, err := os.Stat(c.Logs.Docker.Socket)
+	return err == nil
 }
 
 func (c *Config) validate() error {
@@ -97,6 +135,14 @@ func (c *Config) validate() error {
 	}
 	if c.TopProcesses < 0 {
 		c.TopProcesses = 0
+	}
+	for i, f := range c.Logs.Files {
+		if f.Path == "" {
+			return fmt.Errorf("logs.files[%d]: path is required", i)
+		}
+		if !logs.ValidParser(f.Parser) {
+			return fmt.Errorf("logs.files[%d]: unknown parser %q (use auto, access, php, json or plain)", i, f.Parser)
+		}
 	}
 	return nil
 }

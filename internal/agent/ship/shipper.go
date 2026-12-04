@@ -1,6 +1,8 @@
-// Package ship sends metric batches to ulm-server: Protobuf, compressed with
-// zstd, POSTed over HTTP/2. Batches that fail to send wait in a bounded
-// in-memory queue and are retried in order on the next flush.
+// Package ship sends batches to ulm-server: Protobuf, compressed with zstd,
+// POSTed over HTTP/2. Batches wait in a bounded in-memory queue; when it
+// overflows (a long outage) or the agent stops, the oldest batches spill to
+// an on-disk queue and are replayed first, in order, once the server is
+// reachable again.
 package ship
 
 import (
@@ -13,41 +15,62 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
 
+	"github.com/praveshphp/ulmetry/internal/agent/diskqueue"
 	"github.com/praveshphp/ulmetry/internal/version"
-	pb "github.com/praveshphp/ulmetry/proto/ulmetry/v1"
 )
 
-// MetricsPath is the server's ingest endpoint for MetricBatch.
-const MetricsPath = "/ingest/v1/metrics"
+// Ingest endpoints.
+const (
+	MetricsPath = "/ingest/v1/metrics"
+	LogsPath    = "/ingest/v1/logs"
+)
 
-// Shipper is not safe for concurrent use; the agent calls it from its one
-// main loop goroutine.
-type Shipper struct {
-	endpoint string
-	apiKey   string
-	client   *http.Client
-	enc      *zstd.Encoder
-	log      *slog.Logger
-
-	raw      []byte   // reused marshal buffer
-	queue    [][]byte // compressed batches waiting to be sent, oldest first
-	queued   int      // total bytes in queue
-	maxBytes int
-	seq      uint64
-	dropped  uint64 // batches dropped because the queue was full
+// Message is what the shipper can send: any vtprotobuf-generated message.
+type Message interface {
+	SizeVT() int
+	MarshalToSizedBufferVT([]byte) (int, error)
 }
 
-// New creates a Shipper for the server at baseURL.
-func New(baseURL, apiKey string, maxBytes int, log *slog.Logger) (*Shipper, error) {
-	u, err := url.Parse(strings.TrimRight(baseURL, "/") + MetricsPath)
+type item struct {
+	path string
+	data []byte // zstd-compressed protobuf
+}
+
+// Shipper is safe for concurrent use: collectors call Enqueue from their
+// own goroutines, and Run sends from one goroutine.
+type Shipper struct {
+	base   string
+	apiKey string
+	client *http.Client
+	log    *slog.Logger
+
+	encMu sync.Mutex // guards enc and raw
+	enc   *zstd.Encoder
+	raw   []byte
+
+	mu       sync.Mutex // guards queue, queued, dropped
+	queue    []item     // newest batches, oldest first
+	queued   int
+	maxBytes int
+	dropped  uint64
+	spill    *diskqueue.Queue // may be nil (no state dir)
+
+	wake chan struct{}
+}
+
+// New creates a Shipper for the server at baseURL. spill may be nil, in
+// which case batches beyond maxBytes are dropped instead of spilled.
+func New(baseURL, apiKey string, maxBytes int, spill *diskqueue.Queue, log *slog.Logger) (*Shipper, error) {
+	u, err := url.Parse(strings.TrimRight(baseURL, "/"))
 	if err != nil {
 		return nil, err
 	}
-	// Small-window, single-threaded encoder: batches are a few KB, and the
+	// Small-window, single-threaded encoder: batches are KB-sized, and the
 	// default zstd settings would reserve several MB of RAM we don't need.
 	enc, err := zstd.NewWriter(nil,
 		zstd.WithEncoderLevel(zstd.SpeedDefault),
@@ -59,12 +82,14 @@ func New(baseURL, apiKey string, maxBytes int, log *slog.Logger) (*Shipper, erro
 		return nil, err
 	}
 	return &Shipper{
-		endpoint: u.String(),
+		base:     u.String(),
 		apiKey:   apiKey,
 		client:   newHTTPClient(u.Scheme),
 		enc:      enc,
 		log:      log,
 		maxBytes: maxBytes,
+		spill:    spill,
+		wake:     make(chan struct{}, 1),
 	}, nil
 }
 
@@ -86,68 +111,162 @@ func newHTTPClient(scheme string) *http.Client {
 	return &http.Client{Transport: tr, Timeout: 15 * time.Second}
 }
 
-// Enqueue encodes and compresses batch and adds it to the send queue.
-// The batch can be reused by the caller once Enqueue returns.
-func (s *Shipper) Enqueue(batch *pb.MetricBatch) error {
-	s.seq++
-	batch.Seq = s.seq
-
-	size := batch.SizeVT()
+// Enqueue encodes, compresses and queues msg for path, then wakes the
+// sender. msg can be reused by the caller once Enqueue returns.
+func (s *Shipper) Enqueue(path string, msg Message) error {
+	s.encMu.Lock()
+	size := msg.SizeVT()
 	if cap(s.raw) < size {
 		s.raw = make([]byte, size)
 	}
 	s.raw = s.raw[:size]
-	if _, err := batch.MarshalToSizedBufferVT(s.raw); err != nil {
+	if _, err := msg.MarshalToSizedBufferVT(s.raw); err != nil {
+		s.encMu.Unlock()
 		return fmt.Errorf("marshal batch: %w", err)
 	}
 	// EncodeAll appends to dst; a fresh slice because it stays queued.
 	payload := s.enc.EncodeAll(s.raw, make([]byte, 0, size/2+64))
+	s.encMu.Unlock()
 
-	s.queue = append(s.queue, payload)
+	s.mu.Lock()
+	s.queue = append(s.queue, item{path, payload})
 	s.queued += len(payload)
 	for s.queued > s.maxBytes && len(s.queue) > 1 {
-		s.queued -= len(s.queue[0])
-		s.queue[0] = nil // let the GC free it
-		s.queue = s.queue[1:]
-		s.dropped++
+		s.evictOldestLocked()
+	}
+	s.mu.Unlock()
+
+	// Non-blocking send: if a wake-up is already pending, that's enough.
+	select {
+	case s.wake <- struct{}{}:
+	default:
 	}
 	return nil
 }
 
-// Pending returns the number of batches waiting to be sent.
-func (s *Shipper) Pending() int { return len(s.queue) }
+// evictOldestLocked moves the oldest in-memory batch to the disk queue (or
+// drops it when there is none). Caller holds s.mu.
+func (s *Shipper) evictOldestLocked() {
+	it := s.queue[0]
+	s.queue[0] = item{}
+	s.queue = s.queue[1:]
+	s.queued -= len(it.data)
+	if s.spill != nil {
+		if err := s.spill.Push(it.path, it.data); err == nil {
+			return
+		}
+	}
+	s.dropped++
+}
+
+// Pending returns the number of batches waiting in memory.
+func (s *Shipper) Pending() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.queue)
+}
 
 // Dropped returns how many batches were discarded since start.
-func (s *Shipper) Dropped() uint64 { return s.dropped }
+func (s *Shipper) Dropped() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.dropped
+}
+
+// Run sends batches until ctx is cancelled: on every Enqueue, and every
+// few seconds to retry after failures. On exit it spills what is still in
+// memory to disk, so a restart doesn't lose it.
+func (s *Shipper) Run(ctx context.Context) {
+	retry := time.NewTicker(5 * time.Second)
+	defer retry.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			s.spillAll()
+			return
+		case <-s.wake:
+		case <-retry.C:
+		}
+		sendCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		if _, err := s.Flush(sendCtx); err != nil && ctx.Err() == nil {
+			s.log.Warn("send failed, will retry", "err", err, "pending", s.Pending(), "dropped", s.Dropped())
+		}
+		cancel()
+	}
+}
+
+func (s *Shipper) spillAll() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for len(s.queue) > 0 {
+		s.evictOldestLocked()
+	}
+}
 
 // errPermanent marks a batch the server will never accept (e.g. malformed);
 // retrying it would block the queue forever, so it is dropped.
 var errPermanent = errors.New("rejected by server")
 
-// Flush sends queued batches in order until the queue is empty or a send
-// fails. It returns how many batches were sent.
+// Flush sends spilled batches (oldest) first, then the in-memory queue, in
+// order, until everything is sent or a send fails. It returns how many
+// batches were sent.
 func (s *Shipper) Flush(ctx context.Context) (int, error) {
 	sent := 0
-	for len(s.queue) > 0 {
-		err := s.send(ctx, s.queue[0])
-		if err != nil && !errors.Is(err, errPermanent) {
-			return sent, err // keep the batch; retry on the next flush
+	for s.spill != nil {
+		path, data, ok, err := s.spill.Peek()
+		if err != nil || !ok {
+			break
 		}
-		if err != nil {
-			s.log.Warn("dropping batch", "err", err)
-		} else {
-			sent++
+		if err := s.sendOrDrop(ctx, path, data, &sent); err != nil {
+			return sent, err
 		}
-		s.queued -= len(s.queue[0])
-		s.queue[0] = nil
-		s.queue = s.queue[1:]
+		if err := s.spill.Ack(); err != nil {
+			return sent, err
+		}
 	}
-	s.queue = nil // release the backing array once empty
-	return sent, nil
+	for {
+		s.mu.Lock()
+		if len(s.queue) == 0 {
+			s.queue = nil // release the backing array once empty
+			s.mu.Unlock()
+			return sent, nil
+		}
+		it := s.queue[0]
+		s.mu.Unlock()
+
+		if err := s.sendOrDrop(ctx, it.path, it.data, &sent); err != nil {
+			return sent, err
+		}
+		s.mu.Lock()
+		// The item may have been spilled meanwhile; only pop it if it is
+		// still at the front.
+		if len(s.queue) > 0 && &s.queue[0].data[0] == &it.data[0] {
+			s.queue[0] = item{}
+			s.queue = s.queue[1:]
+			s.queued -= len(it.data)
+		}
+		s.mu.Unlock()
+	}
 }
 
-func (s *Shipper) send(ctx context.Context, payload []byte) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.endpoint, bytes.NewReader(payload))
+// sendOrDrop sends one batch. A permanent rejection is logged and treated
+// as done; other errors are returned so the batch is retried.
+func (s *Shipper) sendOrDrop(ctx context.Context, path string, data []byte, sent *int) error {
+	err := s.send(ctx, path, data)
+	switch {
+	case err == nil:
+		*sent++
+		return nil
+	case errors.Is(err, errPermanent):
+		s.log.Warn("dropping batch", "path", path, "err", err)
+		return nil
+	default:
+		return err
+	}
+}
+
+func (s *Shipper) send(ctx context.Context, path string, payload []byte) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.base+path, bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}

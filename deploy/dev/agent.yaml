@@ -15,3 +15,24 @@ top_processes: 15      # per ranking (CPU and RAM)
 # When running in a container with the host's /proc mounted elsewhere:
 # proc_root: /host/proc
 # sys_root: /host/sys
+
+# Read positions and the offline spill buffer (default /var/lib/ulmetry-agent).
+# Relative to the repo root, where `make run-agent` runs.
+state_dir: ./data/agent-state
+
+logs:
+  files:
+    # Demo logs written by deploy/dev/demo-logs.sh
+    - path: /tmp/ulmetry-demo/access.log
+      service: nginx
+      parser: access
+    - path: /tmp/ulmetry-demo/php_errors.log
+      service: php
+      parser: php
+    - path: /tmp/ulmetry-demo/app.log   # JSON lines
+      service: shop-api
+    - path: /var/log/syslog
+      service: syslog
+  docker:
+    # enabled: true   # default: on when the socket exists
+    socket: /var/run/docker.sock

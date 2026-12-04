@@ -6,10 +6,13 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/klauspost/compress/zstd"
+
+	"github.com/praveshphp/ulmetry/internal/agent/diskqueue"
 
 	pb "github.com/praveshphp/ulmetry/proto/ulmetry/v1"
 )
@@ -73,17 +76,17 @@ func batch(host string) *pb.MetricBatch {
 func TestShipOverH2C(t *testing.T) {
 	fs := &fakeServer{}
 	srv := startH2C(t, fs)
-	s, err := New(srv.URL, "secret", 1<<20, slog.New(slog.DiscardHandler))
+	s, err := New(srv.URL, "secret", 1<<20, nil, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Enqueue(batch("web1")); err != nil {
+	if err := s.Enqueue(MetricsPath, batch("web1")); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := s.Flush(context.Background()); err != nil || n != 1 {
 		t.Fatalf("Flush = %d, %v", n, err)
 	}
-	if len(fs.got) != 1 || fs.got[0].Host.Hostname != "web1" || fs.got[0].Seq != 1 {
+	if len(fs.got) != 1 || fs.got[0].Host.Hostname != "web1" {
 		t.Fatalf("server got %+v", fs.got)
 	}
 	if fs.protos[0] != 2 {
@@ -94,16 +97,16 @@ func TestShipOverH2C(t *testing.T) {
 func TestRetryKeepsOrder(t *testing.T) {
 	fs := &fakeServer{statuses: []int{http.StatusServiceUnavailable}}
 	srv := startH2C(t, fs)
-	s, _ := New(srv.URL, "secret", 1<<20, slog.New(slog.DiscardHandler))
+	s, _ := New(srv.URL, "secret", 1<<20, nil, slog.New(slog.DiscardHandler))
 
-	s.Enqueue(batch("a"))
+	s.Enqueue(MetricsPath, batch("a"))
 	if _, err := s.Flush(context.Background()); err == nil {
 		t.Fatal("expected error on 503")
 	}
 	if s.Pending() != 1 {
 		t.Fatalf("pending = %d, want 1 (kept for retry)", s.Pending())
 	}
-	s.Enqueue(batch("b"))
+	s.Enqueue(MetricsPath, batch("b"))
 	if n, err := s.Flush(context.Background()); err != nil || n != 2 {
 		t.Fatalf("Flush = %d, %v", n, err)
 	}
@@ -115,9 +118,9 @@ func TestRetryKeepsOrder(t *testing.T) {
 func TestPermanentErrorDropsBatch(t *testing.T) {
 	fs := &fakeServer{statuses: []int{http.StatusBadRequest}}
 	srv := startH2C(t, fs)
-	s, _ := New(srv.URL, "secret", 1<<20, slog.New(slog.DiscardHandler))
-	s.Enqueue(batch("bad"))
-	s.Enqueue(batch("good"))
+	s, _ := New(srv.URL, "secret", 1<<20, nil, slog.New(slog.DiscardHandler))
+	s.Enqueue(MetricsPath, batch("bad"))
+	s.Enqueue(MetricsPath, batch("good"))
 	if n, err := s.Flush(context.Background()); err != nil || n != 1 {
 		t.Fatalf("Flush = %d, %v; want 1 sent, bad one dropped", n, err)
 	}
@@ -127,14 +130,50 @@ func TestPermanentErrorDropsBatch(t *testing.T) {
 }
 
 func TestQueueIsBounded(t *testing.T) {
-	s, _ := New("http://127.0.0.1:1", "secret", 200, slog.New(slog.DiscardHandler))
+	s, _ := New("http://127.0.0.1:1", "secret", 200, nil, slog.New(slog.DiscardHandler))
 	for range 50 {
-		s.Enqueue(batch("host-with-a-longish-name"))
+		s.Enqueue(MetricsPath, batch("host-with-a-longish-name"))
 	}
 	if s.queued > 200 && s.Pending() > 1 {
 		t.Errorf("queue holds %d bytes in %d batches, cap is 200", s.queued, s.Pending())
 	}
 	if s.Dropped() == 0 {
 		t.Error("expected drops")
+	}
+}
+
+func TestSpillToDiskAndReplayInOrder(t *testing.T) {
+	dir := t.TempDir()
+	q, err := diskqueue.Open(dir, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Server down: a tiny memory cap pushes all but the newest batch to disk.
+	s, _ := New("http://127.0.0.1:1", "secret", 10, q, slog.New(slog.DiscardHandler))
+	for _, h := range []string{"a", "b", "c"} {
+		s.Enqueue(MetricsPath, batch(h))
+	}
+	if s.Pending() != 1 || s.Dropped() != 0 {
+		t.Fatalf("pending %d dropped %d; want 1 in memory, none dropped", s.Pending(), s.Dropped())
+	}
+	// Stopping spills the rest; a new shipper (after a restart) replays all.
+	s.spillAll()
+	q.Close()
+
+	fs := &fakeServer{}
+	srv := startH2C(t, fs)
+	q2, _ := diskqueue.Open(dir, 1<<20)
+	defer q2.Close()
+	s2, _ := New(srv.URL, "secret", 1<<20, q2, slog.New(slog.DiscardHandler))
+	s2.Enqueue(MetricsPath, batch("d"))
+	if n, err := s2.Flush(context.Background()); err != nil || n != 4 {
+		t.Fatalf("Flush = %d, %v", n, err)
+	}
+	var order []string
+	for _, b := range fs.got {
+		order = append(order, b.Host.Hostname)
+	}
+	if strings.Join(order, "") != "abcd" {
+		t.Errorf("replay order = %v, want a b c d", order)
 	}
 }

@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -48,5 +49,37 @@ func TestLoadValidation(t *testing.T) {
 	t.Setenv("ULM_SERVER", "https://ingest.example.com")
 	if _, err := Load(""); err != nil {
 		t.Errorf("env-only config rejected: %v", err)
+	}
+}
+
+func TestLoadLogsConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent.yaml")
+	yaml := `server: http://localhost:8080
+api_key: k
+logs:
+  files:
+    - path: /var/log/nginx/*.log
+      service: nginx
+      parser: access
+  docker:
+    enabled: false
+`
+	os.WriteFile(path, []byte(yaml), 0o600)
+	t.Setenv("ULM_API_KEY", "")
+	t.Setenv("ULM_SERVER", "")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Logs.Files) != 1 || cfg.Logs.Files[0].Parser != "access" || cfg.DockerEnabled() {
+		t.Errorf("logs config = %+v", cfg.Logs)
+	}
+	if cfg.SpillMaxBytes != 200<<20 || cfg.Logs.Docker.Socket != "/var/run/docker.sock" {
+		t.Errorf("defaults lost: %+v", cfg)
+	}
+	bad := strings.Replace(yaml, "parser: access", "parser: xml", 1)
+	os.WriteFile(path, []byte(bad), 0o600)
+	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "unknown parser") {
+		t.Errorf("unknown parser: err = %v", err)
 	}
 }
