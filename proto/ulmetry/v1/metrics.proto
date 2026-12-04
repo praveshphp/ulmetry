@@ -1,0 +1,72 @@
+// Wire format between ulm-agent and ulm-server.
+//
+// Transport: the agent POSTs one MetricBatch per request to
+// /ingest/v1/metrics over HTTP/2, body = zstd(protobuf(MetricBatch)),
+// header "Authorization: Bearer <ingest key>". The server resolves org_id
+// from the key; the client never sends it.
+syntax = "proto3";
+
+package ulmetry.v1;
+
+option go_package = "github.com/praveshphp/ulmetry/proto/ulmetry/v1;ulmetryv1";
+
+// Static facts about the host. Sent with every batch (it is small) so the
+// server needs no separate registration call.
+message HostInfo {
+  string hostname = 1;
+  // Stable identity of the host: /etc/machine-id. The server upserts hosts
+  // by (org_id, machine_id), so renaming a host keeps its history.
+  string machine_id = 2;
+  string os = 3;            // "linux"
+  string kernel = 4;        // from /proc/sys/kernel/osrelease
+  string arch = 5;          // GOARCH of the agent binary
+  string agent_version = 6;
+  uint32 cpu_cores = 7;
+  uint64 mem_total_bytes = 8;
+  int64 boot_time_unix = 9;
+}
+
+message Label {
+  string name = 1;
+  string value = 2;
+}
+
+// One value of one series at the batch timestamp.
+// Series identity = name + labels (+ host labels the server adds).
+message Sample {
+  string name = 1;              // e.g. "system_cpu_usage_percent"
+  repeated Label labels = 2;    // e.g. device="sda"
+  double value = 3;
+}
+
+// One row of the "top processes" table.
+message Process {
+  int32 pid = 1;
+  string name = 2;              // comm from /proc/<pid>/stat
+  uint32 uid = 3;
+  string state = 4;             // R, S, D, Z, ...
+  double cpu_percent = 5;       // of one core, so 4 busy cores = 400
+  uint64 rss_bytes = 6;
+  double mem_percent = 7;       // of host total RAM
+  uint32 threads = 8;
+  string cmdline = 9;           // truncated to 256 bytes
+}
+
+message MetricBatch {
+  HostInfo host = 1;
+  // Collection time in Unix milliseconds; every sample shares it.
+  int64 timestamp_ms = 2;
+  repeated Sample samples = 3;
+  // Top processes snapshot. Empty in rounds where processes were not
+  // collected (they run on a slower interval than host metrics).
+  repeated Process processes = 4;
+  // Increments per batch; lets the server spot gaps and replays.
+  uint64 seq = 5;
+  // Agent's own collection interval, so the server knows when a host is late.
+  uint32 interval_seconds = 6;
+}
+
+message IngestResponse {
+  int64 server_time_ms = 1;
+  uint32 accepted_samples = 2;
+}

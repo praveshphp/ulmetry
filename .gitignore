@@ -1,0 +1,30 @@
+# Build output
+/bin/
+/dist/
+
+# Local runtime data (dev server data dir, agent state)
+/data/
+*.db
+*.db-wal
+*.db-shm
+
+# Web
+/web/node_modules/
+/web/dist/*
+!/web/dist/.gitkeep
+
+# Local config with secrets
+/deploy/dev/*.local.yaml
+.env
+
+# Editors / OS
+.idea/
+.vscode/
+*.swp
+Thumbs.db
+.DS_Store
+
+# Go test/profiling artefacts
+*.test
+*.out
+*.prof

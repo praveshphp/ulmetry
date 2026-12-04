@@ -1,0 +1,84 @@
+# Ulmetry build targets.
+#
+# Works from PowerShell, cmd or Git Bash on Windows (it needs Git for Windows'
+# bash for the recipes) and natively on Linux/macOS.
+
+ifeq ($(OS),Windows_NT)
+  # Use Git for Windows' bash so recipes behave the same as on Linux.
+  SHELL := C:/Progra~1/Git/bin/bash.exe
+  EXE   := .exe
+else
+  SHELL := /bin/bash
+  EXE   :=
+endif
+
+MODULE   := github.com/praveshphp/ulmetry
+VERSION  ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+LDFLAGS  := -s -w -X $(MODULE)/internal/version.Version=$(VERSION)
+BIN      := bin
+DATA     ?= ./data
+WSL_DISTRO ?= Ubuntu
+
+.PHONY: build build-server build-agent test bench run-server run-agent web proto release clean tidy
+
+## build: server for this OS + Linux agent (amd64)
+build: build-server build-agent
+
+build-server:
+	CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o $(BIN)/ulm-server$(EXE) ./cmd/ulm-server
+
+# The agent reads Linux /proc, so it is always built for Linux.
+build-agent:
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o $(BIN)/ulm-agent-linux-amd64 ./cmd/ulm-agent
+
+## test: unit tests for every package
+test:
+	go test ./...
+
+## bench: hot-path benchmarks with allocation counts
+bench:
+	go test -run '^$$' -bench . -benchmem ./...
+
+## run-server: dev server on :8080 with data in ./data
+run-server:
+	go run ./cmd/ulm-server serve -data $(DATA) -listen :8080
+
+## run-agent: build the Linux agent and run it (inside WSL on Windows)
+ifeq ($(OS),Windows_NT)
+run-agent: build-agent
+	wsl -d $(WSL_DISTRO) --cd "$(CURDIR)" -- ./deploy/dev/run-agent.sh
+else
+run-agent: build-agent
+	./deploy/dev/run-agent.sh
+endif
+
+## web: build the dashboard into web/dist (embedded by the server)
+web:
+	cd web && npm install --no-audit --no-fund && npm run build
+
+## proto: regenerate Go code from proto/*.proto (needs protoc, protoc-gen-go, protoc-gen-go-vtproto)
+proto:
+	protoc -I proto \
+	  --go_out=. --go_opt=module=$(MODULE) \
+	  --go-vtproto_out=. --go-vtproto_opt=module=$(MODULE),features=marshal+unmarshal+size+pool \
+	  --go-vtproto_opt=pool=$(MODULE)/proto/ulmetry/v1.MetricBatch \
+	  --go-vtproto_opt=pool=$(MODULE)/proto/ulmetry/v1.HostInfo \
+	  --go-vtproto_opt=pool=$(MODULE)/proto/ulmetry/v1.Sample \
+	  --go-vtproto_opt=pool=$(MODULE)/proto/ulmetry/v1.Label \
+	  --go-vtproto_opt=pool=$(MODULE)/proto/ulmetry/v1.Process \
+	  proto/ulmetry/v1/*.proto
+
+## release: static Linux binaries for amd64 + arm64 in dist/
+release: web
+	@mkdir -p dist
+	for arch in amd64 arm64; do \
+	  CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -ldflags "$(LDFLAGS)" -o dist/ulm-server-linux-$$arch ./cmd/ulm-server || exit 1; \
+	  CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -ldflags "$(LDFLAGS)" -o dist/ulm-agent-linux-$$arch ./cmd/ulm-agent || exit 1; \
+	done
+	@ls -lh dist
+
+tidy:
+	go mod tidy
+
+clean:
+	rm -rf $(BIN) dist

@@ -1,0 +1,266 @@
+# Ulmetry — Lightweight Monitoring Platform: Architecture Plan
+
+Dec 4, 2026 · Pravesh Singh
+
+## Goals and scope
+
+Ulmetry v1 ships as two Go binaries: a tiny agent for each host and one server. It covers host metrics, logs, APM traces, and uptime with alerts. It needs no external database, so a 2 vCPU / 4 GB VPS can run it.
+
+**In scope for v1**
+
+- Host metrics: CPU, RAM, disk, network, load, top processes, Docker container stats
+- Logs: file and container log shipping, live tail, full-text and label search
+- APM: OpenTelemetry traces from PHP/WordPress and Python apps, plus auto-derived latency, throughput and error-rate metrics per route
+- Uptime: HTTP, TCP and ping checks, TLS-expiry warnings
+- Alerts: threshold rules sent to Telegram, Email, Slack or a webhook
+- One web dashboard with login; multi-tenant ready from day one (every record carries an org_id, API keys are per org)
+
+**Not in v1**
+
+- Signup, billing and multi-region probes (built in the SaaS phase, milestones 7–9)
+- Real-user monitoring (browser JS), synthetic browser tests, profiling
+- Kubernetes operator, anomaly detection/ML, custom query language (v1 uses filter builders + a small PromQL subset)
+
+## Architecture
+
+All data flows one way. Agents and instrumented apps push data into a single `ulm-server` process, which stores it in embedded engines and serves the dashboard, alerts and API from the same binary.
+
+```
+ Your servers                          ulm-server (one Go binary)                    Outputs
+ ┌────────────────────┐   push   ┌──────────────────────────────────────┐
+ │ ulm-agent           │────────▶ │ Ingest: HTTP/2 Protobuf · OTLP       │
+ │ host+Docker, logs  │          └──────────────────┬───────────────────┘
+ ├────────────────────┤                            ▼
+ │ Your apps (OTel)   │────────▶ ┌──────────────────────────────────────┐
+ │ PHP · WP · Python  │          │ Embedded storage                     │
+ ├────────────────────┤          │  Prometheus TSDB: metrics, RED       │
+ │ Websites + ports   │◀─probes─ │  Segments + bloom: logs, traces      │
+ └────────────────────┘          │  SQLite: orgs, users, hosts, rules   │
+            ▲                    └───────┬──────────────┬───────────────┘
+            │                            ▼              ▼
+            │           ┌────────────────┐  ┌─────────────────┐
+            └───────────│ Uptime checker │  │ Alert engine    │──────▶ Telegram / Email /
+                        └────────────────┘  └─────────────────┘        Slack / webhooks
+                        ┌──────────────────────────────────────┐
+                        │ Query API + dashboard (Preact+uPlot) │──────▶ You (browser)
+                        └──────────────────────────────────────┘
+```
+
+The server pulls only uptime probes, so agents need no inbound ports and work behind NAT or firewalls.
+
+## Agent design
+
+The agent (`ulm-agent`) is a single static Go binary that reads the kernel directly, batches everything, and ships once every 10 seconds. The target is under 15 MB RAM and under 0.5% of one CPU core.
+
+| Collector | Source | Default interval | Notes |
+| --- | --- | --- | --- |
+| Host metrics | `/proc/stat`, `/proc/meminfo`, `/proc/diskstats`, `/proc/net/dev`, `statfs` | 10 s | Parsed by hand, no gopsutil, so allocations stay near zero |
+| Processes | `/proc/<pid>/stat` | 30 s | Top 15 by CPU and by RAM only |
+| Docker | Docker Engine API over `/var/run/docker.sock` | 10 s | CPU, memory, network and restarts per container; container logs via the same socket |
+| Log files | fsnotify tailing with saved offsets | streamed | Handles rotation; built-in parsers for OpenLiteSpeed/Nginx access logs, PHP error log, JSON, plain text |
+| Local checks | TCP/HTTP probe from the host | 30 s | Optional, for services not reachable from the server |
+
+**Shipping**
+
+- Batches are encoded as Protobuf, compressed with zstd, and sent over HTTP/2 to the server's ingest endpoint, authenticated with a per-host API key
+- If the server is down, batches spill to a capped disk buffer (default 200 MB) and replay in order when it returns
+- Config is one YAML file; the server can push config updates, such as new log paths, on the next heartbeat
+- Install: `curl -sSL https://<your-server>/install.sh | sudo bash -s <API_KEY>` sets up a systemd unit
+
+## Ingestion and storage
+
+Each data type gets the storage engine that suits it, and all of them are embedded in the server process. There is no Postgres, Elasticsearch or ClickHouse to run.
+
+| Data | Engine (embedded, pure Go) | Why | Default retention |
+| --- | --- | --- | --- |
+| Metrics + APM RED metrics | Prometheus TSDB library | Gorilla compression (~1–2 bytes/sample), proven at high scale, fast range queries | Raw 15 days; 1-min rollups 90 days; 1-hour rollups 1 year |
+| Logs | Own append-only segments: zstd-compressed blocks + per-block token bloom filters, label index in Pebble | Search skips most blocks without opening them; same idea as Loki/VictoriaLogs, no heavy full-text index | 7 days |
+| Traces (spans) | Same segment store, keyed by trace ID, with a Pebble index on service, route, status and duration | Looking up a trace by ID or finding slow/error traces stays fast | 3 days |
+| Config: orgs, users, API keys, hosts, checks, alert rules | SQLite (modernc, no CGO) | Small relational data; a single file is easy to back up | Forever |
+
+**Ingest path**
+
+1. The HTTP/2 handler decodes Protobuf and validates the API key against an in-memory map. It does no disk I/O.
+2. Records go into per-type ring buffers. Writer goroutines flush them every second or at 5 MB, whichever comes first.
+3. A write-ahead log (WAL) makes each flush crash-safe. Old data is compacted and downsampled in the background.
+4. At ingest, trace spans also update in-memory RED counters (rate, errors, duration histogram) per service/route. Those counters flush to the TSDB every 10 s, so APM charts never scan raw spans.
+
+All paths live under one data directory, `/var/lib/ulmetry`. Each org gets its own subfolder (`/var/lib/ulmetry/orgs/<org_id>/`), so customers' data never mixes, and deleting a customer deletes one folder. Backup means a snapshot of the data directory.
+
+## APM and traces
+
+Ulmetry writes no language agents of its own. The server exposes a standard OpenTelemetry (OTLP) receiver on ports 4317 (gRPC) and 4318 (HTTP). Any app instrumented with OpenTelemetry can send traces there, so the official open-source instrumentation does the work.
+
+| App type | How to instrument | Requirement | Fallback when it can't |
+| --- | --- | --- | --- |
+| PHP / CakePHP | OpenTelemetry PHP extension + SDK via Composer, plus PDO/HTTP-client auto-instrumentation | PHP 8.0+ ([OpenTelemetry docs](https://opentelemetry.io/docs/zero-code/php/)) | Access-log APM (below) |
+| WordPress | `open-telemetry/opentelemetry-auto-wordpress`, loaded via `auto_prepend_file` | PHP 8.1+; the package is marked experimental ([Packagist](https://packagist.org/packages/open-telemetry/opentelemetry-auto-wordpress)) | Access-log APM (below) |
+| Python (FastAPI, Flask, Django, scripts) | `opentelemetry-instrument python app.py`, with zero code changes | Python 3.8+ | `ulmetry` helper package for custom spans in bots and pipelines |
+
+**Access-log APM (no code changes, works on any PHP version)**
+
+The agent parses OpenLiteSpeed or Nginx access logs that include request time. From those lines it derives per-route throughput, error rate (5xx/4xx) and p50/p95/p99 latency, and it normalises URLs (`/post/123` → `/post/:id`). This gives most of the dashboard value without touching the app. Traces add what the logs can't show: slow SQL queries and outbound calls inside each request.
+
+**What the APM screens show**
+
+- Services list: requests/min, error %, p95 latency, with a sparkline for each
+- Endpoint table per service, sorted by total time spent (calls × avg latency), so you find the slowest pages
+- Trace waterfall: spans for SQL, HTTP calls and cache, with the slow span highlighted
+- Click through from a trace to the logs of the same request (matched by trace ID), and from a slow endpoint to its traces
+- Sampling: keep 100% of error traces and slow traces (> p95); keep 10% of the rest (configurable) to cap storage
+
+## Alerts and uptime checks
+
+The alert engine runs inside the server and evaluates every rule every 30 seconds against in-memory recent data. Most alerts fire within a minute of the condition and touch no disk.
+
+| Rule type | Example | Evaluated on |
+| --- | --- | --- |
+| Metric threshold | CPU > 90% for 5 min on any host; disk free < 10% | Last-15-min metric cache |
+| Host down | No agent heartbeat for 2 min | Heartbeat table |
+| Log match | > 20 lines matching `PHP Fatal error` in 5 min | Counters kept at ingest |
+| APM | Error rate > 5% or p95 > 1.5 s on `/checkout` for 5 min | RED counters |
+| Uptime | 2 failed checks in a row from the server | Checker results |
+| TLS / domain | Certificate expires in < 14 days | Daily check |
+| Container | Container restarted > 3 times in 10 min | Docker stats |
+
+**Uptime checker**
+
+- HTTP(S): status code, response time, optional keyword in the body, redirect handling
+- TCP port and ICMP ping (e.g. MySQL 3306, Redis 6379)
+- Intervals from 30 s to 5 min, run by a goroutine pool so 1,000+ checks cost little CPU
+- Optional public status page, read-only at `/status`
+
+**Notifications**
+
+- Channels: Telegram bot, Email (SMTP), Slack webhook, Discord webhook, generic JSON webhook
+- States: firing → resolved, with one message on each change. Repeat reminders are configurable (e.g. every 30 min), so alerts don't flood
+- Silences/maintenance windows per host or rule, plus a test button for each channel
+
+## Multi-tenancy and SaaS
+
+Third parties can use Ulmetry the way they use Datadog: they sign up, get API keys, send their data to your ingest domain, and see only their own data. v1 builds the multi-tenant data model; the SaaS phase (milestones 7–9) adds signup, billing and probe regions on top.
+
+**How a customer connects**
+
+1. Signs up at `app.aivapour.com`, which creates their organisation (org).
+2. Gets a write-only ingest key and an optional read key for the API.
+3. Connects whatever fits their setup:
+   - Own servers/VPS: one-line agent installer with their key
+   - Apps: two `OTEL_...` environment variables pointing at `ingest.aivapour.com`
+   - Website only: an uptime check, with nothing installed
+   - Shared hosting/WordPress with no server access: the Ulmetry WordPress plugin, which sends page timings and PHP errors over HTTPS
+4. Logs in to dashboards, logs, APM and alerts scoped to their org.
+5. Pays by usage: hosts, log GB, traces, uptime checks.
+
+| Area | Design |
+| --- | --- |
+| Isolation | org_id resolved from the API key at ingest, never sent by the client; one storage subfolder per org; every query is filtered by the session's org |
+| Accounts | Users, orgs, invites, roles (owner / admin / viewer), password reset, 2FA |
+| Keys | Ingest keys (write-only) and read keys, revocable, with a per-key last-used time |
+| Fair use | Per-org rate limits and quotas at ingest; over-quota data is dropped with a dashboard warning, so one noisy customer can't slow the others |
+| Domains | `app.` dashboard, `ingest.` agents + OTLP on 443, customer status pages on their own domain via CNAME with automatic TLS |
+| Uptime probes | Probe workers in 2–3 regions; a check alerts only when 2+ regions fail; minimum interval 30 s, to block abuse |
+| Billing | Beta: Free and Paid plans side by side (Paid billed by usage through Stripe). Public launch: the Free plan becomes a 30-day free trial. Retention is set by plan (e.g. Free: 1 day of logs; Paid: 7–30 days). Plans, limits (hosts, log GB, retention, uptime checks), prices and trial length are all editable from a super-admin backend, with no code change or redeploy. The pricing model is configurable there too: each plan can combine a flat monthly fee, a per-host price and per-GB log/trace overage, so the model can change after the beta without new code |
+| Privacy and legal | TLS everywhere, encryption at rest, optional scrubbing of emails/IPs/tokens from logs at ingest, privacy policy, terms, GDPR data-processing agreement |
+| Scale-out | Single server first. When load requires, split into ingest / storage / query nodes or move storage to ClickHouse or VictoriaMetrics; org_id everywhere keeps that move mechanical |
+
+## Dashboard and query API
+
+The dashboard is a small single-page app compiled into the server binary (`go:embed`), so nothing extra is deployed. It is built with Preact + uPlot. uPlot draws 100k+ points in milliseconds, where heavier chart libraries stall.
+
+**Screens**
+
+1. Overview: every host as a tile (CPU / RAM / disk colour), firing alerts, and uptime status at a glance
+2. Host detail: metric charts, top processes, containers, and that host's recent logs
+3. Logs: label filters (host, file, level, service) + text search, a histogram of matches over time, and live tail over WebSocket
+4. APM: services → endpoints → traces waterfall (see APM section)
+5. Uptime: checks list with response-time charts and incident history
+6. Alerts: rules, channels, silences, alert history
+7. Custom dashboards: drag-and-drop panels saved as JSON, so they can be exported and imported
+
+**Query API** (JSON over HTTP; the dashboard uses the same API, so you can script it too)
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/v1/metrics/query_range` | Metric series; supports a PromQL subset: `rate`, `sum by`, `avg`, `max`, `quantile` |
+| `GET /api/v1/logs/search` | Filters + text, newest first, cursor pagination |
+| `GET /api/v1/logs/tail` (WebSocket) | Live stream with filters |
+| `GET /api/v1/apm/services`, `/endpoints`, `/traces/{id}` | APM views |
+| `GET/POST /api/v1/checks`, `/alerts`, `/hosts` | Configuration (CRUD) |
+
+Time ranges choose their resolution automatically: up to 6 h reads raw data, up to 7 days reads 1-min rollups, and longer ranges read 1-hour rollups. A chart therefore always draws about 300–1,000 points, whatever range you pick. Recent query results are cached for 10 s, so many open tabs stay cheap.
+
+## Performance targets
+
+The numbers below are design targets for a 2 vCPU / 4 GB server. They are not measurements yet: milestone 6 benchmarks each one and publishes the results.
+
+| Target | Value | How it's met |
+| --- | --- | --- |
+| Agent footprint | < 15 MB RAM, < 0.5% of one core | Direct `/proc` parsing, reused buffers, 10 s batching |
+| Metric ingest | 100k samples/s | Prometheus TSDB head block in memory, WAL, batched writes |
+| Log ingest | 20k lines/s | Append-only zstd blocks; no per-word index at write time |
+| Dashboard chart load (24 h, 10 series) | p95 < 200 ms | Rollups + automatic resolution + 10 s result cache |
+| Log search (7 days, text match) | p95 < 1 s | Bloom filters skip most blocks; parallel scan across cores |
+| Trace lookup by ID | < 50 ms | Pebble key index |
+| Alert latency | < 60 s from condition to notification | 30 s evaluation on in-memory data |
+| Server idle RAM | < 300 MB with 20 hosts | Bounded caches, mmap'd TSDB blocks |
+| Disk use | ~1 GB per host per month (metrics + 7-day logs at a moderate rate) | Gorilla + zstd compression, retention + downsampling |
+
+**Speed rules for the codebase**
+
+- No ORM and no reflection on hot paths; Protobuf on the wire, never JSON between agent and server
+- `sync.Pool` for buffers, with allocation benchmarks (`go test -bench`) in CI for ingest and query paths
+- Every query takes a time range and a row limit, so no API call can scan everything
+- `pprof` endpoint behind admin auth, so the tool can profile itself
+
+## Repo layout, deployment and milestones
+
+The project is one Go monorepo that builds two binaries, a Docker image and an install script. Each milestone below ends in something you can run and use.
+
+```
+ulmetry/
+  cmd/ulm-agent/        agent main
+  cmd/ulm-server/       server main
+  internal/agent/      collectors: host, proc, docker, logtail, checks
+  internal/ingest/     HTTP/2 + OTLP receivers, ring buffers
+  internal/store/      tsdb wrapper, logstore (segments + bloom), tracestore, sqlite config
+  internal/query/      metrics (PromQL subset), log search, APM views
+  internal/alert/      rule engine, notifiers
+  internal/uptime/     checker pool
+  internal/api/        REST + WebSocket handlers, auth
+  proto/               agent ↔ server Protobuf schema
+  web/                 Preact + uPlot dashboard (embedded at build)
+  deploy/              install.sh, systemd units, docker-compose.yml
+  bench/               load generators + benchmark scripts
+```
+
+**Deployment**
+
+- Server: `docker compose up -d`, or the single binary under systemd. Data lives in `/var/lib/ulmetry`, with a 7-day self-signed TLS certificate or Let's Encrypt via autocert
+- Agent: the one-line installer per host (systemd), or a Docker container with `/proc`, `/sys` and the Docker socket mounted read-only
+- It can sit behind your existing OpenLiteSpeed as a reverse proxy, or run on its own port
+
+**Milestones**
+
+1. **Core metrics.** Agent host metrics → server TSDB → overview + host pages, on a multi-tenant data model from day one (org_id on every record, per-org keys; you are the first org).
+2. **Logs.** File and Docker log shipping, log store, search + live tail.
+3. **Uptime + alerts.** Checker, rule engine, Telegram/Email/Slack notifications.
+4. **Docker metrics + access-log APM.** Per-container stats, route latency from OpenLiteSpeed/Nginx logs.
+5. **OTLP traces.** Receiver, trace store, RED metrics, APM screens, trace ↔ log links; PHP and Python setup guides.
+6. **Hardening.** Benchmarks against the performance targets, retention/downsampling jobs, backups, custom dashboards, docs.
+7. **SaaS accounts.** Signup, orgs, invites, roles, 2FA, per-org quotas and rate limits, super-admin backend (manage plans, limits, trials, orgs; extend a trial; suspend an org), `app.` / `ingest.` domains.
+8. **Customer onboarding + beta with Free and Paid plans.** WordPress plugin, uptime-only accounts, public status pages on custom domains; Stripe usage billing live for the Paid plan; invite a few friendly sites.
+9. **Public launch: free trial replaces the Free plan.** Free plan becomes a 30-day trial (existing Free users get advance notice and an upgrade offer), plan-based retention, probes in 2–3 regions, log scrubbing, privacy policy / terms / DPA.
+10. **Scale-out (when load needs it).** Separate ingest, storage and query nodes, or storage moved to ClickHouse/VictoriaMetrics.
+
+**Decisions**
+
+- Domain: `app.aivapour.com` (dashboard, signup) and `ingest.aivapour.com` (agents + OTLP on 443). DNS A records point both at the monitoring VPS, kept separate from the aivapour.com WordPress server
+- Uptime-check public status pages: `status.aivapour.com`, or a customer's own domain via CNAME
+- Name: Ulmetry (renamed from PulseWatch on 2026-12-04). Go module `github.com/praveshphp/ulmetry`; binaries `ulm-agent` and `ulm-server`
+- PromQL subset (2026-12-04): queries run on the upstream `prometheus/promql` engine (same repo as the TSDB library) over an org-scoped queryable. An AST check allows only the supported subset (`rate`, `sum by`, `avg`, `max`, `quantile` and plain selectors), with a query timeout and a series/point limit. This replaces writing our own parser
+- Wire encoding (2026-12-04): Protobuf code is generated with `protoc-gen-go` plus `vtprotobuf` (reflection-free Marshal/Unmarshal and object pools) to meet the no-reflection-on-hot-paths rule. Generated code is committed, so building needs no `protoc`
+- TSDB per org (2026-12-04): one Prometheus TSDB instance per org, opened on first use and closed after it has been idle for a while. Each open instance costs a few MB (head block, WAL, compaction). That is fine up to tens of active orgs; at hundreds, revisit (a shared TSDB with an `org_id` label, or the milestone-10 scale-out)
+- Deferred from milestone 1 (2026-12-04): the agent's disk spill buffer moves to milestone 2 (M1 keeps a small in-memory retry buffer); config push via heartbeat, `install.sh`/systemd, and TLS/autocert move to milestone 6
+- Key hashing (2026-12-04): API keys are 256-bit random values stored as SHA-256 hashes, so lookup stays a fast in-memory map hit; user passwords use bcrypt
+- Free trial: 30 days after public launch; plans, limits and pricing managed from the super-admin backend
