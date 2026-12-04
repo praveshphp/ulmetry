@@ -1,0 +1,232 @@
+// Package hosts keeps an in-memory view of every reporting host: its ID,
+// when it was last seen, and its latest headline values (CPU, memory, disk,
+// load, top processes, filesystems).
+//
+// Ingest updates it on every batch without touching disk; the Overview
+// page reads it to draw host tiles without querying the TSDB. Last-seen
+// times are written to SQLite in batches by RunFlusher.
+package hosts
+
+import (
+	"context"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/praveshphp/ulmetry/internal/store/sqlstore"
+)
+
+// Process is one row of a host's top-processes table.
+type Process struct {
+	PID        int32   `json:"pid"`
+	Name       string  `json:"name"`
+	UID        uint32  `json:"uid"`
+	State      string  `json:"state"`
+	CPUPercent float64 `json:"cpu_percent"`
+	RSSBytes   uint64  `json:"rss_bytes"`
+	MemPercent float64 `json:"mem_percent"`
+	Threads    uint32  `json:"threads"`
+	Cmdline    string  `json:"cmdline"`
+}
+
+// Filesystem is one mounted filesystem's latest usage.
+type Filesystem struct {
+	MountPoint  string  `json:"mountpoint"`
+	Device      string  `json:"device"`
+	FSType      string  `json:"fstype"`
+	SizeBytes   float64 `json:"size_bytes"`
+	UsedBytes   float64 `json:"used_bytes"`
+	UsedPercent float64 `json:"used_percent"`
+}
+
+// Latest holds a host's most recent headline values. A nil pointer means
+// "not reported yet" (e.g. CPU % needs two agent rounds).
+type Latest struct {
+	CPUPercent  *float64     `json:"cpu_percent"`
+	MemPercent  *float64     `json:"mem_percent"`
+	DiskPercent *float64     `json:"disk_percent"` // fullest filesystem
+	Load1       *float64     `json:"load1"`
+	Filesystems []Filesystem `json:"filesystems"`
+	Processes   []Process    `json:"processes"`
+	ProcessesAt time.Time    `json:"processes_at"`
+}
+
+// Live is what the registry knows about one host right now.
+type Live struct {
+	HostID   int64
+	OrgID    int64
+	LastSeen time.Time
+	Interval time.Duration
+	Latest   Latest
+}
+
+type machineKey struct {
+	orgID     int64
+	machineID string
+}
+
+type entry struct {
+	host sqlstore.Host // descriptive fields as last written to SQLite
+	live Live
+}
+
+// Registry is safe for concurrent use.
+type Registry struct {
+	store *sqlstore.Store
+	log   *slog.Logger
+
+	mu        sync.Mutex
+	byMachine map[machineKey]*entry
+	byID      map[int64]*entry
+	dirty     map[int64]time.Time // last-seen times not yet in SQLite
+}
+
+// NewRegistry returns an empty registry backed by store.
+func NewRegistry(store *sqlstore.Store, log *slog.Logger) *Registry {
+	return &Registry{
+		store:     store,
+		log:       log,
+		byMachine: make(map[machineKey]*entry),
+		byID:      make(map[int64]*entry),
+		dirty:     make(map[int64]time.Time),
+	}
+}
+
+// Observe records that a host of org reported at seen, and returns its ID.
+// The common case (known host, unchanged details) is a map lookup. Only a
+// new host, or one whose details changed (hostname, kernel, agent version
+// ...), costs a SQLite write.
+func (r *Registry) Observe(ctx context.Context, h sqlstore.Host) (int64, error) {
+	key := machineKey{h.OrgID, h.MachineID}
+
+	r.mu.Lock()
+	e, ok := r.byMachine[key]
+	if ok && sameDetails(e.host, h) {
+		e.live.LastSeen = h.LastSeenAt
+		r.dirty[e.live.HostID] = h.LastSeenAt
+		id := e.live.HostID
+		r.mu.Unlock()
+		return id, nil
+	}
+	r.mu.Unlock()
+
+	// Slow path, outside the lock so other hosts aren't blocked by disk I/O.
+	id, err := r.store.UpsertHost(ctx, h)
+	if err != nil {
+		return 0, err
+	}
+	h.ID = id
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if e, ok = r.byMachine[key]; !ok {
+		e = &entry{live: Live{HostID: id, OrgID: h.OrgID}}
+		r.byMachine[key] = e
+		r.byID[id] = e
+		r.log.Info("host registered", "org_id", h.OrgID, "host_id", id, "hostname", h.Hostname)
+	}
+	e.host = h
+	e.live.LastSeen = h.LastSeenAt
+	e.live.Interval = time.Duration(h.IntervalSeconds) * time.Second
+	return id, nil
+}
+
+// sameDetails reports whether the descriptive fields match, i.e. whether
+// SQLite already has the current values.
+func sameDetails(a, b sqlstore.Host) bool {
+	return a.Hostname == b.Hostname && a.OS == b.OS && a.Kernel == b.Kernel &&
+		a.Arch == b.Arch && a.AgentVersion == b.AgentVersion && a.CPUCores == b.CPUCores &&
+		a.MemTotalBytes == b.MemTotalBytes && a.BootTime == b.BootTime &&
+		a.IntervalSeconds == b.IntervalSeconds
+}
+
+// SetLatest replaces a host's headline values. Processes and filesystems
+// are only replaced when the update carries them, because the agent sends
+// processes on a slower interval than metrics.
+func (r *Registry) SetLatest(hostID int64, l Latest) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e, ok := r.byID[hostID]
+	if !ok {
+		return
+	}
+	if l.Processes == nil {
+		l.Processes, l.ProcessesAt = e.live.Latest.Processes, e.live.Latest.ProcessesAt
+	}
+	if l.Filesystems == nil {
+		l.Filesystems = e.live.Latest.Filesystems
+	}
+	e.live.Latest = l
+}
+
+// Get returns the live state of one host of org. ok is false if the host
+// hasn't reported since the server started, or belongs to another org.
+func (r *Registry) Get(orgID, hostID int64) (Live, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e, ok := r.byID[hostID]
+	if !ok || e.live.OrgID != orgID {
+		return Live{}, false
+	}
+	return e.live, true
+}
+
+// ForOrg returns the live state of all reporting hosts of org, by host ID.
+func (r *Registry) ForOrg(orgID int64) map[int64]Live {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make(map[int64]Live)
+	for id, e := range r.byID {
+		if e.live.OrgID == orgID {
+			out[id] = e.live
+		}
+	}
+	return out
+}
+
+// RunFlusher writes pending last-seen times to SQLite every interval until
+// ctx is cancelled, then once more. Run it in its own goroutine.
+func (r *Registry) RunFlusher(ctx context.Context, interval time.Duration) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			// ctx is already cancelled; use a fresh short one for the final write.
+			final, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			r.Flush(final)
+			cancel()
+			return
+		case <-t.C:
+			r.Flush(ctx)
+		}
+	}
+}
+
+// Flush writes pending last-seen times now.
+func (r *Registry) Flush(ctx context.Context) {
+	r.mu.Lock()
+	if len(r.dirty) == 0 {
+		r.mu.Unlock()
+		return
+	}
+	batch := make([]sqlstore.HostSeen, 0, len(r.dirty))
+	for id, t := range r.dirty {
+		batch = append(batch, sqlstore.HostSeen{ID: id, SeenAt: t})
+	}
+	r.dirty = make(map[int64]time.Time, len(batch))
+	r.mu.Unlock()
+
+	if err := r.store.TouchHosts(ctx, batch); err != nil {
+		r.log.Warn("flush host last-seen", "err", err)
+	}
+}
+
+// Online reports whether a host last seen at lastSeen, reporting every
+// interval, counts as up at now: it may miss up to two rounds.
+func Online(lastSeen time.Time, interval time.Duration, now time.Time) bool {
+	if interval <= 0 {
+		interval = 10 * time.Second
+	}
+	return now.Sub(lastSeen) <= 3*interval+5*time.Second
+}
