@@ -230,3 +230,30 @@ func (m *Manager) Close() error {
 	}
 	return errors.Join(errs...)
 }
+
+// DropOrg closes an org's TSDBs (raw and rollups) so its folder can be
+// deleted. It fails if one is in use right now; try again a moment later.
+func (m *Manager) DropOrg(orgID int64) error {
+	m.mu.Lock()
+	var toClose []*tsdb.DB
+	for key, o := range m.dbs {
+		if key.org != orgID {
+			continue
+		}
+		if o.refs > 0 {
+			m.mu.Unlock()
+			return fmt.Errorf("metricstore: org %d is in use", orgID)
+		}
+		toClose = append(toClose, o.db)
+		delete(m.dbs, key)
+	}
+	m.mu.Unlock()
+	m.stateMu.Lock()
+	delete(m.states, orgID)
+	m.stateMu.Unlock()
+	var errs []error
+	for _, db := range toClose {
+		errs = append(errs, db.Close())
+	}
+	return errors.Join(errs...)
+}

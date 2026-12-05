@@ -28,6 +28,7 @@ import (
 	"github.com/praveshphp/ulmetry/internal/ingest"
 	"github.com/praveshphp/ulmetry/internal/otlp"
 	"github.com/praveshphp/ulmetry/internal/query"
+	"github.com/praveshphp/ulmetry/internal/quota"
 	"github.com/praveshphp/ulmetry/internal/secrets"
 	"github.com/praveshphp/ulmetry/internal/selfstats"
 	"github.com/praveshphp/ulmetry/internal/store/logstore"
@@ -60,6 +61,11 @@ type Config struct {
 	TraceSampleRate     float64       // share of ordinary traces kept (default 0.1)
 	OTLPGRPCListen      string        // e.g. ":4317" ("" = off; gRPC is also served on the main port)
 	OTLPHTTPListen      string        // e.g. ":4318" ("" = off; /v1/traces is also on the main port)
+	Signup              string        // "off", "invite" or "open" (see api.Signup*)
+	SaaS                bool          // SaaS defaults: open sign-up, private check targets blocked, 30 s minimum check interval
+	AppDomain           string        // e.g. app.example.com: only the dashboard and API are served there
+	IngestDomain        string        // e.g. ingest.example.com: only agents, OTLP and the installer
+	TrustProxy          bool          // behind a reverse proxy: client IPs from X-Forwarded-For
 	Log                 *slog.Logger
 }
 
@@ -74,6 +80,7 @@ func Run(ctx context.Context, cfg Config) error {
 	if err := os.MkdirAll(cfg.DataDir, 0o750); err != nil {
 		return err
 	}
+	applyDomainDefaults(&cfg)
 	store, err := sqlstore.Open(ctx, ConfigDBPath(cfg.DataDir))
 	if err != nil {
 		return fmt.Errorf("open config db: %w", err)
@@ -91,6 +98,12 @@ func Run(ctx context.Context, cfg Config) error {
 		return fmt.Errorf("load api keys: %w", err)
 	}
 	registry := hosts.NewRegistry(store, log)
+	// Plan limits, checked on every ingest request.
+	quotas := quota.New(store, log)
+	if err := quotas.Load(ctx); err != nil {
+		return fmt.Errorf("load quotas: %w", err)
+	}
+	registry.AllowNew = quotas.AllowNewHost
 	engine := query.NewEngine(metrics, log)
 	// The log manager seals and closes its stores when its Run job ends
 	// (see the background jobs below).
@@ -125,7 +138,7 @@ func Run(ctx context.Context, cfg Config) error {
 	// sampling) -> trace store.
 	traceStore := tracestore.NewManager(cfg.DataDir, tracestore.Options{Retention: cfg.TraceRetention}, log)
 	pipeline := traces.New(traceStore, metrics, traces.Options{SampleRate: cfg.TraceSampleRate}, log)
-	receiver := otlp.NewReceiver(keys, pipeline, log)
+	receiver := otlp.NewReceiver(keys, pipeline, log).WithQuota(quotas)
 	grpcServer := receiver.GRPCServer()
 
 	stats := &selfstats.Sampler{} // ingest rates for the Server page
@@ -138,21 +151,36 @@ func Run(ctx context.Context, cfg Config) error {
 
 	mux := http.NewServeMux()
 	agentConf := agentconf.New(store) // remote agent config, edited in the dashboard
-	mux.Handle("POST /ingest/v1/metrics", ingest.NewMetricsHandler(keys, registry, metrics, log).WithConfig(agentConf))
+	mux.Handle("POST /ingest/v1/metrics", ingest.NewMetricsHandler(keys, registry, metrics, log).WithConfig(agentConf).WithQuota(quotas))
 	mux.Handle("GET /ingest/v1/config", ingest.NewConfigHandler(keys, store, agentConf))
-	mux.Handle("POST /ingest/v1/logs", ingest.NewLogsHandler(keys, registry, logs, log))
+	mux.Handle("POST /ingest/v1/logs", ingest.NewLogsHandler(keys, registry, logs, log).WithQuota(quotas))
 	mux.Handle("POST /v1/traces", receiver) // OTLP/HTTP on the main port too
+
+	// Account emails (verification, password reset, invites) go out over
+	// the same SMTP settings as email alerts.
+	var mail func(to, subject, body string) error
+	if cfg.SMTP.Enabled() {
+		mail = func(to, subject, body string) error { return cfg.SMTP.Send([]string{to}, subject, body) }
+	}
+	minCheck := 0
+	if cfg.SaaS {
+		minCheck = 30
+	}
 	api.New(api.Deps{
-		Store: store, Sessions: auth.NewSessionCache(store, time.Minute), Hosts: registry, Query: engine, Logs: logs,
+		Store: store, Sessions: auth.NewSessionCache(store, time.Minute), Keys: keys, Hosts: registry, Query: engine, Logs: logs,
 		Uptime: checks, Prober: prober, Alerts: alerts, Traces: traceStore, Backups: backups, Metrics: metrics, AgentConf: agentConf, Stats: stats, DataDir: cfg.DataDir, Started: time.Now(), Notify: dispatcher, Secrets: box, EmailOn: cfg.SMTP.Enabled(),
+		Quota: quotas, Mail: mail, Signup: cfg.Signup, PublicURL: cfg.PublicURL, TrustProxy: cfg.TrustProxy, MinCheckSeconds: minCheck,
+		DeleteOrgData: func(orgID int64) error {
+			return deleteOrgData(cfg.DataDir, orgID, metrics, logs, traceStore)
+		},
 		Log: log, SecureCookies: cfg.SecureCookies,
 	}).Register(mux)
-	agentdist.New(cfg.PublicURL, version.Version).Register(mux) // /install.sh and agent downloads
+	agentdist.New(ingestURL(cfg), version.Version).Register(mux) // /install.sh and agent downloads
 	mux.Handle("/", web.Handler())
 
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           withGRPC(grpcServer, securityHeaders(mux, tlsCfg != nil)),
+		Handler:           withGRPC(grpcServer, securityHeaders(splitDomains(cfg, mux), tlsCfg != nil)),
 		TLSConfig:         tlsCfg,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
@@ -189,6 +217,7 @@ func Run(ctx context.Context, cfg Config) error {
 	start(alerts.Run)
 	start(traceStore.Run)
 	start(backups.Run)
+	start(quotas.Run)
 	start(func(ctx context.Context) { stats.Run(ctx.Done(), time.Minute) })
 	// The pipeline gets its own context: on shutdown it must hand its last
 	// traces to the store before the store closes.
@@ -285,6 +314,9 @@ func cleanSessions(ctx context.Context, store *sqlstore.Store, log *slog.Logger)
 		case <-t.C:
 			if err := store.DeleteExpiredSessions(ctx); err != nil {
 				log.Warn("clean sessions", "err", err)
+			}
+			if err := store.DeleteExpiredTokens(ctx); err != nil {
+				log.Warn("clean tokens", "err", err)
 			}
 		}
 	}

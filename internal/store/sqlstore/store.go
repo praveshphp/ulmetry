@@ -55,7 +55,11 @@ func Open(ctx context.Context, path string) (*Store, error) {
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
 
-func (s *Store) migrate(ctx context.Context) error {
+func (s *Store) migrate(ctx context.Context) error { return s.migrateTo(ctx, len(migrations)) }
+
+// migrateTo applies migrations up to version last (tests use it to build
+// an old schema and then upgrade it).
+func (s *Store) migrateTo(ctx context.Context, last int) error {
 	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)`); err != nil {
 		return fmt.Errorf("create schema_migrations: %w", err)
@@ -64,7 +68,7 @@ func (s *Store) migrate(ctx context.Context) error {
 	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&current); err != nil {
 		return err
 	}
-	for i := current; i < len(migrations); i++ {
+	for i := current; i < last; i++ {
 		version := i + 1
 		if fn, ok := goMigrations[version]; ok {
 			if err := s.runGoMigration(ctx, version, fn); err != nil {
@@ -114,6 +118,7 @@ func nullTime(v sql.NullInt64) time.Time {
 // (their slot in `migrations` holds a placeholder comment).
 var goMigrations = map[int]func(ctx context.Context, tx *sql.Tx) error{
 	3: rebuildAlertRules,
+	6: migrateAccounts,
 }
 
 // runGoMigration runs fn with foreign-key enforcement switched off, as

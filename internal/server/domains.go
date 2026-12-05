@@ -1,0 +1,109 @@
+package server
+
+import (
+	"errors"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/praveshphp/ulmetry/internal/store/logstore"
+	"github.com/praveshphp/ulmetry/internal/store/metricstore"
+	"github.com/praveshphp/ulmetry/internal/store/tracestore"
+)
+
+// applyDomainDefaults fills settings implied by SaaS mode and the
+// app./ingest. domains.
+func applyDomainDefaults(cfg *Config) {
+	if cfg.SaaS {
+		// Customers must not be able to probe the server's private network.
+		cfg.BlockPrivateTargets = true
+		if cfg.Signup == "" {
+			cfg.Signup = "open"
+		}
+	}
+	if cfg.Signup == "" {
+		cfg.Signup = "off"
+	}
+	if cfg.AppDomain != "" && cfg.PublicURL == "" {
+		cfg.PublicURL = "https://" + cfg.AppDomain
+	}
+	// Both names get Let's Encrypt certificates unless TLS is set up
+	// explicitly.
+	if (cfg.AppDomain != "" || cfg.IngestDomain != "") && !cfg.TLS.Enabled() {
+		for _, d := range []string{cfg.AppDomain, cfg.IngestDomain} {
+			if d != "" {
+				cfg.TLS.Domains = append(cfg.TLS.Domains, d)
+			}
+		}
+	}
+}
+
+// ingestURL is the address agents should send to (the installer bakes it
+// into agent.yaml).
+func ingestURL(cfg Config) string {
+	if cfg.IngestDomain != "" {
+		return "https://" + cfg.IngestDomain
+	}
+	return cfg.PublicURL
+}
+
+// isIngestPath: what agents and apps use (plus health checks, which a load
+// balancer may call on either name).
+func isIngestPath(p string) bool {
+	return strings.HasPrefix(p, "/ingest/") || p == "/v1/traces" || p == "/install.sh" ||
+		strings.HasPrefix(p, "/download/") || p == "/api/v1/health"
+}
+
+// splitDomains serves only the dashboard on the app domain and only data
+// intake on the ingest domain. Requests to any other name (the IP address,
+// localhost) get everything, so a misconfigured DNS record can't lock the
+// operator out. (gRPC is routed before this, so OTLP over gRPC works on
+// every name.)
+func splitDomains(cfg Config, next http.Handler) http.Handler {
+	if cfg.AppDomain == "" && cfg.IngestDomain == "" {
+		return next
+	}
+	app, ingest := strings.ToLower(cfg.AppDomain), strings.ToLower(cfg.IngestDomain)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := strings.ToLower(r.Host)
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		switch {
+		case host == ingest && ingest != "" && !isIngestPath(r.URL.Path):
+			if r.URL.Path == "/" && cfg.PublicURL != "" {
+				http.Redirect(w, r, cfg.PublicURL, http.StatusFound)
+				return
+			}
+			http.Error(w, "This address only receives monitoring data. The dashboard is at "+cfg.PublicURL, http.StatusNotFound)
+			return
+		case host == app && app != "" && ingest != "" && (strings.HasPrefix(r.URL.Path, "/ingest/") || r.URL.Path == "/v1/traces"):
+			http.Error(w, "Send monitoring data to https://"+ingest, http.StatusNotFound)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// deleteOrgData closes an org's open stores and removes its data folder
+// (after its rows were deleted from SQLite).
+func deleteOrgData(dataDir string, orgID int64, m *metricstore.Manager, l *logstore.Manager, t *tracestore.Manager) error {
+	var errs []error
+	// A TSDB may be in use by an in-flight request for a few milliseconds.
+	var err error
+	for i := 0; i < 20; i++ {
+		if err = m.DropOrg(orgID); err == nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	errs = append(errs, err, l.DropOrg(orgID), t.DropOrg(orgID))
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	return os.RemoveAll(filepath.Join(dataDir, "orgs", strconv.FormatInt(orgID, 10)))
+}

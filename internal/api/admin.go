@@ -16,29 +16,13 @@ import (
 	"github.com/praveshphp/ulmetry/internal/backup"
 	"github.com/praveshphp/ulmetry/internal/selfstats"
 	"github.com/praveshphp/ulmetry/internal/store/metricstore"
-	"github.com/praveshphp/ulmetry/internal/store/sqlstore"
 	"github.com/praveshphp/ulmetry/internal/version"
 )
 
-// isServerAdmin: until SaaS accounts (milestone 7) add a super-admin, the
-// server admin is an owner of the first organisation, the one `ulm-server
-// init` creates. Admins manage the whole server: backups and profiling.
-func isServerAdmin(u sqlstore.User) bool {
-	return u.OrgID == 1 && u.Role == "owner"
-}
-
-// requireAdmin is requireSession plus the server-admin check.
-func (a *API) requireAdmin(next http.HandlerFunc) http.Handler {
-	return a.requireSession(func(w http.ResponseWriter, r *http.Request) {
-		sess := sessionFrom(r.Context())
-		u, err := a.store.GetUser(r.Context(), sess.OrgID, sess.UserID)
-		if err != nil || !isServerAdmin(u) {
-			writeError(w, http.StatusForbidden, "only the server admin can do this")
-			return
-		}
-		next(w, r)
-	})
-}
+// requireAdmin: server-wide pages (backups, the Server page, profiling)
+// are for super-admins (before milestone 7: owners of the first org, who
+// were made super-admins by the upgrade).
+func (a *API) requireAdmin(next http.HandlerFunc) http.Handler { return a.requireSuper(next) }
 
 func (a *API) registerAdmin(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/admin/backups", a.requireAdmin(a.listBackups))

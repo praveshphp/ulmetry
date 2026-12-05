@@ -13,7 +13,7 @@ import (
 // Key kinds.
 const (
 	KindIngest = "ingest" // write-only: agents and OTLP
-	KindRead   = "read"   // read-only API access (used from milestone 6)
+	KindRead   = "read"   // read-only API access (Authorization: Bearer)
 )
 
 // keyPrefix starts every API key, so leaked keys are easy to grep for.
@@ -128,4 +128,28 @@ func (s *Store) TouchKeys(ctx context.Context, lastUsed map[int64]time.Time) err
 		}
 		return nil
 	})
+}
+
+// ListAPIKeys returns an org's active keys, newest first.
+func (s *Store) ListAPIKeys(ctx context.Context, orgID int64) ([]APIKey, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, org_id, name, kind, prefix, created_at, last_used_at
+		 FROM api_keys WHERE org_id = ? AND revoked_at IS NULL ORDER BY id DESC`, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []APIKey
+	for rows.Next() {
+		var k APIKey
+		var created int64
+		var lastUsed sql.NullInt64
+		if err := rows.Scan(&k.ID, &k.OrgID, &k.Name, &k.Kind, &k.Prefix, &created, &lastUsed); err != nil {
+			return nil, err
+		}
+		k.CreatedAt = time.Unix(created, 0)
+		k.LastUsedAt = nullTime(lastUsed)
+		out = append(out, k)
+	}
+	return out, rows.Err()
 }

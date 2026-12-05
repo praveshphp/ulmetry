@@ -217,4 +217,8 @@ CREATE TABLE dashboards (
 );
 CREATE INDEX dashboards_org ON dashboards(org_id, name);
 `,
+
+	// 6: milestone 7 — memberships, plans, invites, tokens, 2FA, usage.
+	// Runs as Go code: see migrateAccounts in accounts.go.
+	`-- go migration 6`,
 }

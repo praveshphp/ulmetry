@@ -51,6 +51,14 @@ func (c *SessionCache) Lookup(ctx context.Context, token string) (sqlstore.Sessi
 	return sess, nil
 }
 
+// Clear empties the cache, so changed roles, memberships and org states
+// apply to the very next request instead of within the cache TTL.
+func (c *SessionCache) Clear() {
+	c.mu.Lock()
+	c.m = make(map[string]cachedSession)
+	c.mu.Unlock()
+}
+
 // Forget drops a token from the cache (on logout).
 func (c *SessionCache) Forget(token string) {
 	c.mu.Lock()

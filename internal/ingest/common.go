@@ -12,6 +12,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 
 	"github.com/praveshphp/ulmetry/internal/auth"
+	"github.com/praveshphp/ulmetry/internal/quota"
 	"github.com/praveshphp/ulmetry/internal/store/sqlstore"
 	pb "github.com/praveshphp/ulmetry/proto/ulmetry/v1"
 )
@@ -30,8 +31,9 @@ func fail(status int, msg string) error { return &httpError{status, msg} }
 // key, read the body with a size cap, and undo zstd compression, all into
 // pooled buffers.
 type payloads struct {
-	keys *auth.KeyCache
-	dec  *zstd.Decoder
+	keys  *auth.KeyCache
+	quota *quota.Service // optional: plan limits (nil = none)
+	dec   *zstd.Decoder
 
 	// sync.Pool hands out a previously returned object when one is free
 	// (or calls New), which saves allocating multi-KB buffers per request.
@@ -65,6 +67,9 @@ func (p *payloads) read(r *http.Request) (key auth.Key, raw []byte, release func
 	key, ok := p.keys.Lookup(bearerToken(r))
 	if !ok || key.Kind != sqlstore.KindIngest {
 		return key, nil, release, fail(http.StatusUnauthorized, "invalid or missing ingest key")
+	}
+	if e := p.quota.Blocked(key.OrgID); e != nil { // suspended, or trial over
+		return key, nil, release, e
 	}
 
 	body := p.bodyPool.Get().(*bytes.Buffer)
@@ -108,6 +113,13 @@ func bearerToken(r *http.Request) string {
 // writeResponse sends resp, or maps err to a status code.
 func writeResponse(w http.ResponseWriter, log *slog.Logger, resp *pb.IngestResponse, err error) {
 	if err != nil {
+		// Over a plan limit: the agent must drop the batch, not retry it.
+		var qe *quota.Error
+		if errors.As(err, &qe) {
+			w.Header().Set(quota.DropHeader, "1")
+			http.Error(w, qe.Msg, qe.Status)
+			return
+		}
 		var he *httpError
 		if errors.As(err, &he) {
 			http.Error(w, he.msg, he.status)

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/praveshphp/ulmetry/internal/backup"
 	"github.com/praveshphp/ulmetry/internal/hosts"
 	"github.com/praveshphp/ulmetry/internal/query"
+	"github.com/praveshphp/ulmetry/internal/quota"
 	"github.com/praveshphp/ulmetry/internal/secrets"
 	"github.com/praveshphp/ulmetry/internal/store/logstore"
 	"github.com/praveshphp/ulmetry/internal/store/metricstore"
@@ -37,6 +39,10 @@ type testEnv struct {
 	metrics *metricstore.Manager
 	traces  *tracestore.Manager
 	backups *backup.Service
+	api     *API
+	keys    *auth.KeyCache
+	quota   *quota.Service
+	mails   *[]sentMail // account emails "sent"
 	orgA    int64
 	orgB    int64
 }
@@ -53,7 +59,8 @@ func newTestEnv(t *testing.T) *testEnv {
 	t.Cleanup(func() { store.Close() })
 	a, _ := store.CreateOrg(ctx, "Org A", "a")
 	b, _ := store.CreateOrg(ctx, "Org B", "b")
-	store.CreateUser(ctx, a.ID, "alice@example.com", "alice-password", "owner")
+	alice, _ := store.CreateUser(ctx, a.ID, "alice@example.com", "alice-password", "owner")
+	store.SetSuperAdmin(ctx, alice.ID, true) // like `ulm-server init`
 	store.CreateUser(ctx, b.ID, "bob@example.com", "bob-password", "owner")
 
 	store.CreateUser(ctx, a.ID, "viewer@example.com", "viewer-password", "viewer")
@@ -73,13 +80,26 @@ func newTestEnv(t *testing.T) *testEnv {
 	eng := alert.NewEngine(store, q, reg, up, alert.NewLogCounters(), d, "", log)
 	bk := &backup.Service{Src: backup.Sources{DataDir: filepath.Join(dir, "data"), SQL: store, Metrics: m, Logs: lm, Traces: tm},
 		Dir: filepath.Join(dir, "backups"), Keep: 3, Log: log}
-	api := New(Deps{Store: store, Sessions: auth.NewSessionCache(store, time.Minute), Hosts: reg, Query: q, Logs: lm,
-		Uptime: up, Prober: prober, Alerts: eng, Notify: d, Secrets: box, Traces: tm, Metrics: m, Backups: bk, AgentConf: agentconf.New(store), Log: log})
+	keys := auth.NewKeyCache(store, log)
+	keys.Reload(ctx)
+	qs := quota.New(store, log)
+	qs.Load(ctx)
+	mails := &[]sentMail{}
+	var mailMu sync.Mutex
+	api := New(Deps{Store: store, Sessions: auth.NewSessionCache(store, time.Minute), Keys: keys, Quota: qs, Hosts: reg, Query: q, Logs: lm,
+		Uptime: up, Prober: prober, Alerts: eng, Notify: d, Secrets: box, Traces: tm, Metrics: m, Backups: bk, AgentConf: agentconf.New(store), Log: log,
+		Mail: func(to, subject, body string) error {
+			mailMu.Lock()
+			defer mailMu.Unlock()
+			*mails = append(*mails, sentMail{to, subject, body})
+			return nil
+		}})
 	mux := http.NewServeMux()
 	api.Register(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return &testEnv{srv: srv, store: store, reg: reg, logs: lm, up: up, metrics: m, traces: tm, backups: bk, orgA: a.ID, orgB: b.ID}
+	return &testEnv{srv: srv, store: store, reg: reg, logs: lm, up: up, metrics: m, traces: tm, backups: bk, orgA: a.ID, orgB: b.ID,
+		api: api, keys: keys, quota: qs, mails: mails}
 }
 
 // send makes a JSON request and decodes the response into out (if set).
@@ -256,3 +276,5 @@ func TestAppendRangeJSONIsValid(t *testing.T) {
 }
 
 func itoa(v int64) string { return strconv.FormatInt(v, 10) }
+
+type sentMail struct{ to, subject, body string }

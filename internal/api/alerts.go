@@ -417,7 +417,7 @@ func (a *API) createSilence(w http.ResponseWriter, r *http.Request) {
 	if in.StartsAt != nil {
 		start = *in.StartsAt
 	}
-	u, _ := a.store.GetUser(r.Context(), sess.OrgID, sess.UserID)
+	u, _ := a.store.GetUser(r.Context(), sess.UserID)
 	s, err := a.store.CreateSilence(r.Context(), sqlstore.Silence{OrgID: sess.OrgID, RuleID: in.RuleID, HostID: in.HostID,
 		Reason: strings.TrimSpace(in.Reason), StartsAt: start, EndsAt: start.Add(time.Duration(in.Minutes) * time.Minute), CreatedBy: u.Email})
 	if err != nil {

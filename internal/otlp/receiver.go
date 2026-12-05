@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/praveshphp/ulmetry/internal/auth"
+	"github.com/praveshphp/ulmetry/internal/quota"
 	"github.com/praveshphp/ulmetry/internal/selfstats"
 	"github.com/praveshphp/ulmetry/internal/store/sqlstore"
 	"github.com/praveshphp/ulmetry/internal/store/tracestore"
@@ -30,9 +31,10 @@ type Sink interface {
 
 // Receiver serves OTLP trace exports over HTTP (/v1/traces) and gRPC.
 type Receiver struct {
-	keys *auth.KeyCache
-	sink Sink
-	log  *slog.Logger
+	keys  *auth.KeyCache
+	quota *quota.Service // optional plan limits
+	sink  Sink
+	log   *slog.Logger
 }
 
 const maxBody = 16 << 20 // after decompression
@@ -40,6 +42,12 @@ const maxBody = 16 << 20 // after decompression
 // NewReceiver creates a receiver.
 func NewReceiver(keys *auth.KeyCache, sink Sink, log *slog.Logger) *Receiver {
 	return &Receiver{keys: keys, sink: sink, log: log}
+}
+
+// WithQuota applies plan limits (spans per day, blocked orgs).
+func (r *Receiver) WithQuota(q *quota.Service) *Receiver {
+	r.quota = q
+	return r
 }
 
 // orgFor resolves the org from an ingest key ("Bearer <key>" or the bare key).
@@ -55,7 +63,16 @@ func (r *Receiver) orgFor(header string) (int64, bool) {
 // export converts and ingests one request; it returns the partial-success
 // response OTLP expects.
 func (r *Receiver) export(orgID int64, req *otlpv1.ExportTraceServiceRequest) (*otlpv1.ExportTraceServiceResponse, error) {
+	if e := r.quota.Blocked(orgID); e != nil {
+		return nil, e
+	}
 	spans, rejected := convert(req)
+	// Over the daily span limit: OTLP's "partial success" tells the
+	// exporter the spans were refused, without making it retry them.
+	if err := r.quota.Take(orgID, quota.Spans, int64(len(spans))); err != nil {
+		return &otlpv1.ExportTraceServiceResponse{PartialSuccess: &otlpv1.ExportTracePartialSuccess{
+			RejectedSpans: int64(len(spans) + rejected), ErrorMessage: err.Error()}}, nil
+	}
 	if err := r.sink.Ingest(orgID, spans); err != nil {
 		return nil, err
 	}
@@ -107,6 +124,11 @@ func (r *Receiver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	resp, err := r.export(orgID, msg)
+	var qe *quota.Error
+	if errors.As(err, &qe) { // suspended or trial over: not retryable
+		http.Error(w, qe.Msg, http.StatusForbidden)
+		return
+	}
 	if errors.Is(err, tracestore.ErrBackpressure) {
 		w.Header().Set("Retry-After", "5")
 		http.Error(w, "busy, retry later", http.StatusServiceUnavailable)
@@ -194,6 +216,10 @@ func (r *Receiver) grpcExport(ctx context.Context, in *otlpv1.ExportTraceService
 		return nil, status.Error(codes.Unauthenticated, "invalid or missing ingest key (authorization: Bearer <key>)")
 	}
 	resp, err := r.export(orgID, in)
+	var qe *quota.Error
+	if errors.As(err, &qe) {
+		return nil, status.Error(codes.PermissionDenied, qe.Msg)
+	}
 	if errors.Is(err, tracestore.ErrBackpressure) {
 		return nil, status.Error(codes.Unavailable, "busy, retry later") // exporters retry Unavailable
 	}

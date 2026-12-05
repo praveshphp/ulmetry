@@ -235,3 +235,15 @@ func (m *Manager) Close() error {
 	m.cache.Unref()
 	return errors.Join(errs...)
 }
+
+// DropOrg closes an org's store (if open) so its folder can be deleted.
+func (m *Manager) DropOrg(orgID int64) error {
+	m.mu.Lock()
+	s, ok := m.stores[orgID]
+	delete(m.stores, orgID)
+	m.mu.Unlock()
+	if !ok {
+		return nil
+	}
+	return s.Close()
+}

@@ -20,6 +20,7 @@ import (
 	"github.com/praveshphp/ulmetry/internal/agentconf"
 	"github.com/praveshphp/ulmetry/internal/auth"
 	"github.com/praveshphp/ulmetry/internal/hosts"
+	"github.com/praveshphp/ulmetry/internal/quota"
 	"github.com/praveshphp/ulmetry/internal/selfstats"
 	"github.com/praveshphp/ulmetry/internal/store/metricstore"
 	pb "github.com/praveshphp/ulmetry/proto/ulmetry/v1"
@@ -50,6 +51,12 @@ type MetricsHandler struct {
 	lblPool sync.Pool          // reusable label builders
 	now     func() time.Time   // replaced in tests
 	conf    *agentconf.Service // optional: remote agent config versions
+}
+
+// WithQuota applies plan limits (samples per second, hosts, blocked orgs).
+func (h *MetricsHandler) WithQuota(q *quota.Service) *MetricsHandler {
+	h.in.quota = q
+	return h
 }
 
 // WithConfig makes responses carry each host's remote config version.
@@ -91,6 +98,11 @@ func (h *MetricsHandler) handle(r *http.Request) (*pb.IngestResponse, error) {
 	seen := h.now()
 	hostID, err := h.hosts.Observe(r.Context(), hostRecord(key.OrgID, batch.Host, batch.IntervalSeconds, seen))
 	if err != nil {
+		return nil, err
+	}
+
+	// Plan limit on samples per second (over it, the batch is dropped).
+	if err := h.in.quota.Take(key.OrgID, quota.Samples, int64(len(batch.Samples))); err != nil {
 		return nil, err
 	}
 

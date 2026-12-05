@@ -38,14 +38,14 @@ Commands:
   init          create the first organisation, owner user and ingest key
   key create    create an API key for an org
   key revoke    revoke an API key
-  user create   add a user to an org
+  user create   add a user to an org (or an existing user; -super-admin to promote)
   backup        back up a stopped server's data folder (a running server: use -backup-dir)
   restore       restore a backup into a new data folder
   version       print the version
 
 Run "ulm-server <command> -h" for a command's flags.
 Some flags also read an env var; "-h" on a command shows which (e.g. -data → ULM_DATA).
-Email alerts use ULM_SMTP_HOST, ULM_SMTP_PORT (587), ULM_SMTP_USER, ULM_SMTP_PASS, ULM_SMTP_FROM.
+Email alerts and account emails use ULM_SMTP_HOST, ULM_SMTP_PORT (587), ULM_SMTP_USER, ULM_SMTP_PASS, ULM_SMTP_FROM.
 Channel secrets are encrypted with ULM_SECRET_KEY or <data>/secret.key (back it up).
 `
 
@@ -128,8 +128,18 @@ func cmdServe(args []string) error {
 	tlsCert := fs.String("tls-cert", os.Getenv("ULM_TLS_CERT"), "certificate file (PEM) to serve HTTPS with your own certificate (env ULM_TLS_CERT)")
 	tlsKey := fs.String("tls-key", os.Getenv("ULM_TLS_KEY"), "private key file (PEM) for -tls-cert (env ULM_TLS_KEY)")
 	httpListen := fs.String("http-listen", ":80", "with TLS: plain-HTTP port for certificate challenges and redirects to HTTPS (empty = off)")
+	signup := fs.String("signup", os.Getenv("ULM_SIGNUP"), "who can create accounts: off (admins and invites only), invite (same, said on the login page) or open (anyone); default off, open with -saas (env ULM_SIGNUP)")
+	saas := fs.Bool("saas", os.Getenv("ULM_SAAS") == "1", "SaaS defaults: open sign-up, uptime checks may not target private addresses, 30 s minimum check interval (env ULM_SAAS=1)")
+	appDomain := fs.String("app-domain", os.Getenv("ULM_APP_DOMAIN"), "dashboard name, e.g. app.example.com; only the dashboard is served there (env ULM_APP_DOMAIN)")
+	ingestDomain := fs.String("ingest-domain", os.Getenv("ULM_INGEST_DOMAIN"), "data intake name, e.g. ingest.example.com; only agents, OTLP and the installer are served there (env ULM_INGEST_DOMAIN)")
+	trustProxy := fs.Bool("trust-proxy", os.Getenv("ULM_TRUST_PROXY") == "1", "behind a reverse proxy: take client IPs (for login rate limits) from X-Forwarded-For (env ULM_TRUST_PROXY=1)")
 	debug := fs.Bool("debug", false, "debug logging")
 	fs.Parse(args)
+	switch *signup {
+	case "", "off", "invite", "open":
+	default:
+		return fmt.Errorf("-signup must be off, invite or open (got %q)", *signup)
+	}
 
 	// Outgoing email for alert notifications: server settings, from env.
 	smtpPort, _ := strconv.Atoi(env("ULM_SMTP_PORT", "587"))
@@ -154,6 +164,7 @@ func cmdServe(args []string) error {
 		TraceRetention: *traceRetention, TraceSampleRate: *sampleRate, OTLPGRPCListen: *otlpGRPC, OTLPHTTPListen: *otlpHTTP,
 		BackupDir: *backupDir, BackupEvery: *backupEvery, BackupKeep: *backupKeep,
 		TLS: server.TLSOptions{Domains: splitList(*tlsDomains), Email: *tlsEmail, CertFile: *tlsCert, KeyFile: *tlsKey, HTTPListen: *httpListen},
+		Signup: *signup, SaaS: *saas, AppDomain: *appDomain, IngestDomain: *ingestDomain, TrustProxy: *trustProxy,
 	})
 }
 
@@ -194,11 +205,16 @@ func cmdInit(args []string) error {
 			return err
 		}
 	}
-	org, err := store.CreateOrg(ctx, *orgName, slugify(*orgName))
+	org, err := store.CreateOrg(ctx, *orgName, sqlstore.Slugify(*orgName))
 	if err != nil {
 		return err
 	}
-	if _, err := store.CreateUser(ctx, org.ID, *email, pw, "owner"); err != nil {
+	u, err := store.CreateUser(ctx, org.ID, *email, pw, sqlstore.RoleOwner)
+	if err != nil {
+		return err
+	}
+	// The first user manages the whole server (plans, organisations, backups).
+	if err := store.SetSuperAdmin(ctx, u.ID, true); err != nil {
 		return err
 	}
 	key, _, err := store.CreateAPIKey(ctx, org.ID, "default", sqlstore.KindIngest)
@@ -264,24 +280,50 @@ func cmdUserCreate(args []string) error {
 	email := fs.String("email", "", "email (required)")
 	password := fs.String("password", "", "password (generated if empty)")
 	role := fs.String("role", "viewer", "owner, admin or viewer")
+	super := fs.Bool("super-admin", false, "let the user manage the whole server (plans, organisations, backups)")
 	fs.Parse(args)
+	if *email == "" {
+		return errors.New("-email is required")
+	}
 	store, err := openStore(*data)
 	if err != nil {
 		return err
 	}
 	defer store.Close()
-	pw := *password
-	if pw == "" {
-		if pw, err = randomPassword(); err != nil {
+	ctx := context.Background()
+	if _, err := store.GetOrg(ctx, *org); err != nil {
+		return fmt.Errorf("organisation %d: %w", *org, err)
+	}
+
+	// An existing account is added to the org (and promoted if asked).
+	u, err := store.UserByEmail(ctx, *email)
+	switch {
+	case err == nil:
+		if err := store.AddMember(ctx, *org, u.ID, *role); err != nil {
 			return err
 		}
-		fmt.Printf("Generated password: %s\n", pw)
-	}
-	u, err := store.CreateUser(context.Background(), *org, *email, pw, *role)
-	if err != nil {
+		fmt.Printf("User %d (%s) already existed: added to org %d as %s (an existing membership keeps its role).\n", u.ID, u.Email, *org, *role)
+	case errors.Is(err, sqlstore.ErrNotFound):
+		pw := *password
+		if pw == "" {
+			if pw, err = randomPassword(); err != nil {
+				return err
+			}
+			fmt.Printf("Generated password: %s\n", pw)
+		}
+		if u, err = store.CreateUser(ctx, *org, *email, pw, *role); err != nil {
+			return err
+		}
+		fmt.Printf("Created user %d (%s, %s) in org %d.\n", u.ID, u.Email, *role, *org)
+	default:
 		return err
 	}
-	fmt.Printf("Created user %d (%s, %s) in org %d.\n", u.ID, u.Email, u.Role, u.OrgID)
+	if *super {
+		if err := store.SetSuperAdmin(ctx, u.ID, true); err != nil {
+			return err
+		}
+		fmt.Println("The user is now a super-admin.")
+	}
 	return nil
 }
 
@@ -291,23 +333,6 @@ func randomPassword() (string, error) {
 		return "", err
 	}
 	return base64.RawURLEncoding.EncodeToString(b[:]), nil
-}
-
-func slugify(s string) string {
-	var b strings.Builder
-	for _, r := range strings.ToLower(s) {
-		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
-			b.WriteRune(r)
-		case b.Len() > 0 && !strings.HasSuffix(b.String(), "-"):
-			b.WriteByte('-')
-		}
-	}
-	out := strings.Trim(b.String(), "-")
-	if out == "" {
-		out = "org"
-	}
-	return out
 }
 
 // splitList splits a comma-separated flag value, dropping empty items.

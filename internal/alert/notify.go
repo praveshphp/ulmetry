@@ -151,14 +151,25 @@ func (s *senders) post(ctx context.Context, url string, body []byte, headers map
 }
 
 func (s *senders) email(to []string, e Event) error {
+	return s.text(to, e.Title(), e.Text())
+}
+
+// Send emails a plain-text message (account emails use it: verification,
+// password reset, invites).
+func (c SMTPConfig) Send(to []string, subject, text string) error {
+	s := senders{smtp: c, sendMail: smtp.SendMail}
+	return s.text(to, subject, text)
+}
+
+func (s *senders) text(to []string, subject, text string) error {
 	if !s.smtp.Enabled() {
 		return errors.New("email is not configured on this server (set ULM_SMTP_HOST and ULM_SMTP_FROM)")
 	}
 	var msg bytes.Buffer
 	fmt.Fprintf(&msg, "From: %s\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nMIME-Version: 1.0\r\n",
-		s.smtp.From, strings.Join(to, ", "), mimeHeader(e.Title()), time.Now().Format(time.RFC1123Z))
+		s.smtp.From, strings.Join(to, ", "), mimeHeader(subject), time.Now().Format(time.RFC1123Z))
 	msg.WriteString("Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n")
-	msg.WriteString(strings.ReplaceAll(e.Text(), "\n", "\r\n") + "\r\n")
+	msg.WriteString(strings.ReplaceAll(text, "\n", "\r\n") + "\r\n")
 
 	addr := net.JoinHostPort(s.smtp.Host, strconv.Itoa(s.smtp.Port))
 	var auth smtp.Auth

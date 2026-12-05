@@ -8,6 +8,7 @@ import (
 
 	"github.com/praveshphp/ulmetry/internal/auth"
 	"github.com/praveshphp/ulmetry/internal/hosts"
+	"github.com/praveshphp/ulmetry/internal/quota"
 	"github.com/praveshphp/ulmetry/internal/selfstats"
 	"github.com/praveshphp/ulmetry/internal/store/logstore"
 	pb "github.com/praveshphp/ulmetry/proto/ulmetry/v1"
@@ -38,6 +39,12 @@ func NewLogsHandler(keys *auth.KeyCache, reg *hosts.Registry, logs *logstore.Man
 	return &LogsHandler{in: newPayloads(keys), hosts: reg, logs: logs, log: log, now: time.Now}
 }
 
+// WithQuota applies plan limits (log bytes per day, blocked orgs).
+func (h *LogsHandler) WithQuota(q *quota.Service) *LogsHandler {
+	h.in.quota = q
+	return h
+}
+
 func (h *LogsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	resp, err := h.handle(r)
 	writeResponse(w, h.log, resp, err)
@@ -65,6 +72,15 @@ func (h *LogsHandler) handle(r *http.Request) (*pb.IngestResponse, error) {
 	// A log batch also counts as a sign of life for the host.
 	hostID, err := h.hosts.ObserveLogs(r.Context(), hostRecord(key.OrgID, batch.Host, 0, now))
 	if err != nil {
+		return nil, err
+	}
+
+	// Plan limit on log bytes per day (counted on the message text).
+	var size int64
+	for _, e := range batch.Entries {
+		size += int64(len(e.Message))
+	}
+	if err := h.in.quota.Take(key.OrgID, quota.LogBytes, size); err != nil {
 		return nil, err
 	}
 

@@ -194,3 +194,20 @@ func TestOutageWritesStraightToDisk(t *testing.T) {
 		t.Error("nothing on disk")
 	}
 }
+
+// A batch refused over the plan limit (Ulm-Drop header) is dropped, not
+// retried, even though 429 is otherwise a "retry later" status.
+func TestOverLimitIsDropped(t *testing.T) {
+	srv := startH2C(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(dropHeader, "1")
+		http.Error(w, "over the plan limit", http.StatusTooManyRequests)
+	}))
+	s, _ := New(srv.URL, "secret", 1<<20, nil, slog.New(slog.DiscardHandler))
+	s.Enqueue(MetricsPath, batch("a"))
+	if _, err := s.Flush(context.Background()); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	if s.Pending() != 0 {
+		t.Fatalf("pending = %d, want 0 (dropped)", s.Pending())
+	}
+}

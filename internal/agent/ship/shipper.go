@@ -54,13 +54,14 @@ type Shipper struct {
 	enc   *zstd.Encoder
 	raw   []byte
 
-	mu       sync.Mutex // guards queue, queued, dropped
-	queue    []item     // newest batches, oldest first
-	queued   int
-	maxBytes int
-	dropped  uint64
-	spill    *diskqueue.Queue // may be nil (no state dir)
-	failing  bool             // the last send failed: new batches go to disk
+	mu           sync.Mutex // guards queue, queued, dropped
+	queue        []item     // newest batches, oldest first
+	queued       int
+	lastLimitLog time.Time // last "over the plan limit" warning
+	maxBytes     int
+	dropped      uint64
+	spill        *diskqueue.Queue // may be nil (no state dir)
+	failing      bool             // the last send failed: new batches go to disk
 
 	wake chan struct{}
 
@@ -226,6 +227,13 @@ func (s *Shipper) spillAll() {
 // retrying it would block the queue forever, so it is dropped.
 var errPermanent = errors.New("rejected by server")
 
+// errOverLimit is a batch refused because the org is over its plan limit
+// (or suspended): the server drops such data, so the agent does too.
+var errOverLimit = fmt.Errorf("%w: over the plan limit", errPermanent)
+
+// dropHeader marks such responses (quota.DropHeader on the server).
+const dropHeader = "Ulm-Drop"
+
 // Flush sends spilled batches (oldest) first, then the in-memory queue, in
 // order, until everything is sent or a send fails. It returns how many
 // batches were sent.
@@ -279,6 +287,19 @@ func (s *Shipper) sendOrDrop(ctx context.Context, path string, data []byte, sent
 	case err == nil:
 		*sent++
 		return nil
+	case errors.Is(err, errOverLimit):
+		// Logged at most once a minute: it repeats every batch until the
+		// limit resets.
+		s.mu.Lock()
+		noisy := time.Since(s.lastLimitLog) < time.Minute
+		if !noisy {
+			s.lastLimitLog = time.Now()
+		}
+		s.mu.Unlock()
+		if !noisy {
+			s.log.Warn("server refused data over the plan limit; dropping it", "path", path, "err", err)
+		}
+		return nil
 	case errors.Is(err, errPermanent):
 		s.log.Warn("dropping batch", "path", path, "err", err)
 		return nil
@@ -305,6 +326,9 @@ func (s *Shipper) send(ctx context.Context, path string, payload []byte) error {
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 
+	if resp.Header.Get(dropHeader) == "1" {
+		return fmt.Errorf("%w (%d): %s", errOverLimit, resp.StatusCode, strings.TrimSpace(string(body)))
+	}
 	switch {
 	case resp.StatusCode/100 == 2:
 		if path == MetricsPath && s.OnConfig != nil {

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"context"
 	"net"
 	"net/http"
@@ -223,8 +224,16 @@ func (a *API) createCheck(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
-	if list, err := a.store.ListChecks(r.Context(), org); err == nil && len(list) >= maxChecksPerOrg {
-		writeError(w, http.StatusBadRequest, "check limit reached")
+	if msg := a.checkPlan(org, c.IntervalSeconds); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	limit := maxChecksPerOrg
+	if p := a.Quota.Status(org).Plan; p.MaxChecks > 0 && p.MaxChecks < limit {
+		limit = p.MaxChecks
+	}
+	if list, err := a.store.ListChecks(r.Context(), org); err == nil && len(list) >= limit {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("check limit reached (%d on your plan)", limit))
 		return
 	}
 	c, err := a.store.CreateCheck(r.Context(), c)
@@ -248,6 +257,10 @@ func (a *API) updateCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	c, msg := in.toCheck(org)
 	if msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	if msg := a.checkPlan(org, c.IntervalSeconds); msg != "" {
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
@@ -294,4 +307,17 @@ func (a *API) testCheck(w http.ResponseWriter, r *http.Request) {
 		"ok": res.OK, "error": res.Error, "status_code": res.StatusCode,
 		"duration_ms": float64(res.Duration.Microseconds()) / 1000, "tls_expiry": timePtr(res.TLSExpiry),
 	})
+}
+
+// checkPlan applies the shortest allowed check interval: the server's
+// (SaaS mode) or the org's plan, whichever is longer.
+func (a *API) checkPlan(org int64, interval int) string {
+	min := a.MinCheckSeconds
+	if p := a.Quota.Status(org).Plan; p.MinCheckSeconds > min {
+		min = p.MinCheckSeconds
+	}
+	if min > 0 && interval < min {
+		return fmt.Sprintf("checks can run at most every %d seconds on this plan", min)
+	}
+	return ""
 }

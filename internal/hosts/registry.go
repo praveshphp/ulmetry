@@ -118,6 +118,11 @@ type Registry struct {
 	byMachine map[machineKey]*entry
 	byID      map[int64]*entry
 	dirty     map[int64]time.Time // last-seen times not yet in SQLite
+
+	// AllowNew, when set, is asked before a host that SQLite doesn't know
+	// yet is registered (the plan's host limit); count returns how many
+	// hosts the org has.
+	AllowNew func(orgID int64, count func() int) error
 }
 
 // NewRegistry returns an empty registry backed by store.
@@ -150,6 +155,11 @@ func (r *Registry) Observe(ctx context.Context, h sqlstore.Host) (int64, error) 
 	r.mu.Unlock()
 
 	// Slow path, outside the lock so other hosts aren't blocked by disk I/O.
+	if !ok && r.AllowNew != nil {
+		if err := r.checkNew(ctx, h); err != nil {
+			return 0, err
+		}
+	}
 	id, err := r.store.UpsertHost(ctx, h)
 	if err != nil {
 		return 0, err
@@ -309,4 +319,17 @@ func Online(lastSeen time.Time, interval time.Duration, now time.Time) bool {
 		interval = 10 * time.Second
 	}
 	return now.Sub(lastSeen) <= 3*interval+5*time.Second
+}
+
+// checkNew applies AllowNew to a host that isn't in memory: it may still
+// be in SQLite (the server restarted), which doesn't count as new.
+func (r *Registry) checkNew(ctx context.Context, h sqlstore.Host) error {
+	exists, err := r.store.HostExists(ctx, h.OrgID, h.MachineID)
+	if err != nil || exists {
+		return err
+	}
+	return r.AllowNew(h.OrgID, func() int {
+		n, _ := r.store.CountHosts(ctx, h.OrgID)
+		return n
+	})
 }

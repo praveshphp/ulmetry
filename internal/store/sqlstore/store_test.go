@@ -46,7 +46,7 @@ func TestUsersAndAuth(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := s.Authenticate(ctx, "admin@example.com", "correct horse") // email is case-insensitive
-	if err != nil || got.ID != u.ID || got.OrgID != org.ID {
+	if err != nil || got.ID != u.ID || got.LastOrgID != org.ID {
 		t.Fatalf("Authenticate = %+v, %v", got, err)
 	}
 	if _, err := s.Authenticate(ctx, "admin@example.com", "wrong password"); !errors.Is(err, ErrBadCredentials) {
@@ -142,12 +142,12 @@ func TestSessions(t *testing.T) {
 	org, _ := s.CreateOrg(ctx, "A", "a")
 	u, _ := s.CreateUser(ctx, org.ID, "a@example.com", "password1", "owner")
 
-	token, _, err := s.CreateSession(ctx, u, time.Hour)
+	token, err := s.CreateSession(ctx, u.ID, org.ID, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
 	sess, err := s.LookupSession(ctx, token)
-	if err != nil || sess.UserID != u.ID || sess.OrgID != org.ID {
+	if err != nil || sess.UserID != u.ID || sess.OrgID != org.ID || sess.Role != RoleOwner || !sess.CanWrite() {
 		t.Fatalf("LookupSession = %+v, %v", sess, err)
 	}
 	if _, err := s.LookupSession(ctx, token+"x"); !errors.Is(err, ErrNotFound) {
@@ -158,7 +158,7 @@ func TestSessions(t *testing.T) {
 		t.Errorf("after logout: %v", err)
 	}
 
-	expired, _, _ := s.CreateSession(ctx, u, -time.Minute)
+	expired, _ := s.CreateSession(ctx, u.ID, org.ID, -time.Minute)
 	if _, err := s.LookupSession(ctx, expired); !errors.Is(err, ErrNotFound) {
 		t.Errorf("expired session accepted: %v", err)
 	}
