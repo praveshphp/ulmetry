@@ -16,6 +16,12 @@ organisation comes from the key; nothing in the payload can choose it.
 Server flags: `-otlp-grpc :4317`, `-otlp-http :4318` (empty disables a
 listener), `-trace-retention 72h`, `-trace-sample-rate 0.1`.
 
+**Logs over OTLP** (milestone 8): the same addresses accept `/v1/logs` (HTTP) and the
+gRPC LogsService. Log records appear under Logs with the resource's
+`service.name` and `host.name`, a level from the severity, their attributes as
+fields, and a `trace_id` field (linked to the trace) when the record has one.
+Set `OTEL_LOGS_EXPORTER=otlp` in SDKs that keep logs off by default.
+
 ## What is stored
 
 - **Request metrics from every trace.** SERVER spans and root spans count as
@@ -81,7 +87,18 @@ register_shutdown_function(function () use ($span, $scope) {
 
 On PHP 7, use access-log APM instead.
 
-## WordPress (PHP 8.1+)
+## WordPress
+
+The easiest way is the **Ulmetry plugin** (any host, PHP 7.4+, no extension):
+download it from your server at `/download/ulmetry-wordpress.zip` (or the
+Welcome and Setup pages), upload it under Plugins → Add New, and enter the
+ingest address and key under Settings → Ulmetry. It sends one span per request
+(method, path, status, duration, database query count) and PHP errors as logs,
+batched about every ten seconds after the response. See
+`wordpress/ulmetry/readme.txt`.
+
+For full traces (every query and outgoing call as a span) on your own server
+with PHP 8.1+, use OpenTelemetry's WordPress instrumentation:
 
 ```bash
 composer require open-telemetry/opentelemetry-auto-wordpress open-telemetry/sdk open-telemetry/exporter-otlp

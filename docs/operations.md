@@ -79,6 +79,42 @@ Data over a limit is **dropped**, not queued: the server answers `429` with an `
 - **Suspend** an organisation, with a reason its users see. Its members can still sign in and read their data, but nothing new is accepted, settings are read-only, and its uptime checks and alert rules stop. **Resume** undoes it.
 - **Delete** an organisation (type its slug to confirm). This removes its records and data folder for good; only a backup can bring it back.
 
+**SaaS servers start with two plans** (only when no plans exist yet, all editable): **Free**, the default (1 host, 100 samples/s, 100 MB of logs and 100,000 spans a day, 5 checks every 60 s or slower), and **Paid** (no limits; US$19/month including 3 hosts, then $5 per host, 10 GB of logs then $0.50/GB, 5 million spans then $0.20 per million). Your own first organisation is on the default plan too: move it to a plan without limits under **Admin → Organisations**.
+
+## Billing (Stripe)
+
+Plans with a price can be bought by organisation owners under **Settings → Billing**. Prices are set per plan under **Admin → Plans**: a monthly fee, a price per host, per GB of logs and per million spans, each above an included amount (all 0 = a free plan).
+
+**Setting it up:**
+
+1. In the Stripe dashboard (start in test mode), copy the **secret key**.
+2. Add a webhook endpoint `https://<your app address>/api/v1/billing/webhook` for the events `checkout.session.completed`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.paid` and `invoice.payment_failed`, and copy its **signing secret**.
+3. Turn on the **customer portal** (Settings → Billing → Customer portal in Stripe) so customers can change cards, see invoices and cancel.
+4. Start the server with both secrets in the environment (never as flags):
+
+```bash
+ULM_STRIPE_SECRET_KEY=sk_test_...
+ULM_STRIPE_WEBHOOK_SECRET=whsec_...
+```
+
+The server log says `billing mode="stripe (test mode)"` (or `live`).
+
+**What happens:**
+
+- Saving a paid plan creates its Stripe product and prices (and three usage meters, once). Changing an amount creates new prices and archives the old ones; existing subscriptions keep their old price until they subscribe again.
+- **Choose a plan** sends the owner to Stripe Checkout; when Stripe confirms (webhook), the organisation moves to that plan and any trial ends.
+- Every day after midnight UTC the server reports each subscribed organisation's usage to Stripe: hosts active in the last 24 hours, MiB of logs and thousands of spans of the previous day (each day once; missed days are caught up for 3 days). Stripe totals the month and invoices it.
+- **A failed payment** shows a warning to the organisation. If it is still unpaid after 7 days, the organisation is suspended ("payment failed"); a successful payment lifts that suspension (never one made by an administrator). Cancelling moves the organisation back to the default plan.
+- **Settings → Billing** shows an estimate of this month's bill from usage so far. Stripe's invoice is the final amount.
+
+**Trying it without a Stripe account:** `make stripefake` runs a local stand-in for Stripe (fake Checkout page with a Pay button, fake portal that can fail a payment or cancel). Start the server with `ULM_STRIPE_API=http://127.0.0.1:12111 ULM_STRIPE_SECRET_KEY=sk_test_fake ULM_STRIPE_WEBHOOK_SECRET=whsec_dev`.
+
+## Status pages on their own address
+
+- **Shared status domain:** with `-status-domain status.example.com` (DNS pointing at the server), each organisation's public status page is also at `https://status.example.com/<slug>`.
+- **A customer's own domain:** under **Uptime → Public status page → Your own domain**, the organisation enters e.g. `status.customer.com`, adds a DNS record (a CNAME to the status domain, or a TXT record `_ulmetry.status.customer.com` with the shown token) and presses **Verify**. The domain then shows only that status page; with built-in HTTPS its certificate is requested automatically on the first visit (only for verified domains).
+- On status names nothing else is served: no dashboard, no login, no API apart from the page's own data. Behind your own reverse proxy, the proxy must also handle those names and their certificates.
+
 ## The Server page
 
 Super-admins see it under **Admin → Server**:

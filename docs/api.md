@@ -104,6 +104,8 @@ Rate limits (`429`): 10 password attempts per account (then one a minute) and 30
 | `POST /api/v1/checks/test` ✎ | run a check once without saving |
 | `GET/PUT /api/v1/status-page` (PUT ✎) | public status page settings |
 | `GET /api/v1/public/status/{slug}` | the public page's data, no auth |
+| `PUT /api/v1/status-page/domain` ✎ | `{domain}`: the status page on your own name (empty removes it); returns the DNS records to add |
+| `POST /api/v1/status-page/domain/verify` ✎ | checks DNS (CNAME to the status domain, or the TXT token) |
 
 ## Alerts
 
@@ -130,6 +132,15 @@ Rate limits (`429`): 10 password attempts per account (then one a minute) and 30
 | `GET /api/v1/agent-config[?host_id=]` | `{config: {org_yaml, host_yaml, version}, allowed_keys}` |
 | `PUT /api/v1/agent-config[?host_id=]` ✎ | `{yaml}`, validated; empty removes it |
 
+## Billing
+
+| | |
+|---|---|
+| `GET /api/v1/billing` | current plan, status (`active`, `past_due`, `canceled`), plans to buy, this month's usage and `estimate` |
+| `POST /api/v1/billing/checkout` (owners) | `{plan_id}` → `{url}` of Stripe Checkout |
+| `POST /api/v1/billing/portal` (owners) | `{url}` of the Stripe customer portal (works while suspended for non-payment) |
+| `POST /api/v1/billing/webhook` | Stripe events, checked by `Stripe-Signature`; no session |
+
 ## Super-admin (★)
 
 | | |
@@ -137,7 +148,7 @@ Rate limits (`429`): 10 password attempts per account (then one a minute) and 30
 | `GET /api/v1/super/orgs?q=&limit=` | every organisation with plan, trial, members, hosts, owner and today's usage |
 | `PUT /api/v1/super/orgs/{id}` | `{plan_id?, trial_ends_at?, extend_trial_days?, suspend?, reason?}` (`plan_id` 0 = default plan) |
 | `DELETE /api/v1/super/orgs/{id}` | `{confirm: "<slug>"}`: deletes the organisation and its data |
-| `GET/POST /api/v1/super/plans`, `PUT/DELETE /api/v1/super/plans/{id}` | plans: `{name, max_hosts, samples_per_sec, log_bytes_per_day, spans_per_day, max_checks, min_check_seconds, trial_days, default}` (0 = unlimited); a plan in use can't be deleted |
+| `GET/POST /api/v1/super/plans`, `PUT/DELETE /api/v1/super/plans/{id}` | plans: `{name, max_hosts, samples_per_sec, log_bytes_per_day, spans_per_day, max_checks, min_check_seconds, trial_days, default, currency, price_monthly, price_per_host, included_hosts, price_per_log_gb, included_log_gb, price_per_million_spans, included_million_spans}` (prices in cents; 0 = unlimited / free). Saving a paid plan creates its Stripe prices; a problem comes back as `warning`. A plan in use can't be deleted |
 | `GET /api/v1/super/users?q=&limit=` | users |
 | `PUT /api/v1/super/users/{id}` | `{super_admin?, verified?, disable_2fa?}` |
 | `POST /api/v1/super/users/{id}/reset-link` | a one-hour password reset link |
@@ -155,4 +166,6 @@ Rate limits (`429`): 10 password attempts per account (then one a minute) and 30
 | `POST /ingest/v1/metrics`, `POST /ingest/v1/logs` | agent batches: Protobuf, zstd, HTTP/2. Over a plan limit: `429` with `Ulm-Drop: 1` (drop, don't retry); suspended or trial over: `403` |
 | `GET /ingest/v1/config?host_id=` | the host's remote agent config |
 | `POST /v1/traces`, gRPC `TraceService/Export` | OTLP traces (also on ports 4318 / 4317) |
+| `POST /v1/logs`, gRPC `LogsService/Export` | OTLP logs (protobuf or JSON): service.name, host.name, severity, attributes and the trace ID are kept |
 | `GET /install.sh`, `GET /download/ulm-agent-linux-{amd64,arm64}` | agent installer (release builds), no auth |
+| `GET /download/ulmetry-wordpress.zip` | the WordPress plugin, no auth |

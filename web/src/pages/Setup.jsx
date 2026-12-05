@@ -67,8 +67,13 @@ register_shutdown_function(function () use ($span, $scope) {
           <p class="muted">PDO queries and outgoing HTTP calls appear as child spans. For PHP below 8.0, use access-log APM (the agent with <code>parser: access</code>).</p>
         </>}
         {tab === 'wp' && <>
-          <h2>WordPress (PHP 8.1+)</h2>
-          <p>Install the extension as for PHP, then in a folder outside the web root:</p>
+          <h2>WordPress: the Ulmetry plugin (recommended)</h2>
+          <p>Works on any host, shared hosting included (PHP 7.4+, no extension). It sends page timings and PHP errors.</p>
+          <p><a class="btn" href="/download/ulmetry-wordpress.zip" download>Download the plugin (.zip)</a> then <b>Plugins → Add New → Upload Plugin</b>, activate it, and under <b>Settings → Ulmetry</b> enter:</p>
+          <Code>{`Ingest URL: ${origin}
+Ingest key: ulm_YOUR_KEY`}</Code>
+          <h2>WordPress with OpenTelemetry (PHP 8.1+, your own server)</h2>
+          <p>For full traces (every database query and outgoing call as a span), install the extension as for PHP, then in a folder outside the web root:</p>
           <Code>{`composer require open-telemetry/opentelemetry-auto-wordpress open-telemetry/sdk open-telemetry/exporter-otlp`}</Code>
           <p>Load it before WordPress with <code>auto_prepend_file</code> (php.ini or <code>.user.ini</code>), and set the same environment variables as for PHP:</p>
           <Code>{`auto_prepend_file=/opt/otel-wp/vendor/autoload.php`}</Code>

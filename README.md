@@ -127,6 +127,14 @@ Channel secrets (bot tokens, webhook URLs) are encrypted with `ULM_SECRET_KEY`, 
 - **Long-term history:** metrics are kept raw for 15 days, then as 1-minute averages for 90 days and 1-hour averages for a year (`-retention`, `-retention-1m`, `-retention-1h`). Charts pick the right resolution automatically, so a 90-day chart loads as fast as a 1-hour one. Host and uptime pages offer 30d and 90d ranges.
 - **Agent config from the dashboard:** under **Setup → Server agent** (all hosts) or at the bottom of a host page (that host only), write YAML for log files, checks, APM routes and intervals. Agents pick it up within about 10 seconds and restart their collectors without restarting the process. The server URL, key and local paths can never be set this way.
 
+### WordPress, websites, status pages and billing
+
+- **Welcome page:** after sign-up, pick servers, apps, a WordPress site or just a website, and follow three steps (the ingest key is made for you; the page notices when data arrives).
+- **WordPress plugin:** download it from your server (`/download/ulmetry-wordpress.zip`, also linked on the Welcome and Setup pages). It sends page timings and PHP errors from any host, shared hosting included, batched in the background. `make wp-test KEY=ulm_...` checks it against a running server.
+- **OpenTelemetry logs:** apps can send logs to `/v1/logs` as well as traces.
+- **Status pages on your own name:** `-status-domain status.example.com` serves every public status page at `/<org>`, and an organisation can put its page on its own domain (CNAME + Verify under Uptime).
+- **Billing:** plans can have prices (monthly fee, per host, per GB of logs, per million spans); owners buy them with Stripe Checkout under **Settings → Billing**, usage is reported to Stripe daily, failed payments get a 7-day grace period. Set `ULM_STRIPE_SECRET_KEY` and `ULM_STRIPE_WEBHOOK_SECRET`; `make stripefake` stands in for Stripe locally. See [docs/operations.md](docs/operations.md#billing-stripe).
+
 ### Accounts, teams and API keys
 
 - **Settings → Members:** invite people by email (or copy the link when the server has no SMTP) as owner, admin or viewer. One login can belong to several organisations; switch between them at the top right.

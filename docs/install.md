@@ -75,6 +75,8 @@ Both names get certificates automatically (unless `ULM_TLS_DOMAINS` or a certifi
 | Sign-up | `-signup off\|invite\|open` / `ULM_SIGNUP` | `off` (`open` with `-saas`) |
 | SaaS mode, domains | `-saas`, `-app-domain`, `-ingest-domain` (`ULM_SAAS`, `ULM_APP_DOMAIN`, `ULM_INGEST_DOMAIN`) | off |
 | Behind a proxy | `-trust-proxy` / `ULM_TRUST_PROXY=1` | off |
+| Shared status page name | `-status-domain` / `ULM_STATUS_DOMAIN` (customers' own domains CNAME to it) | off |
+| Billing (Stripe) | `ULM_STRIPE_SECRET_KEY`, `ULM_STRIPE_WEBHOOK_SECRET` (environment only); see [operations.md](operations.md#billing-stripe) | off |
 | Secret key | `ULM_SECRET_KEY` or `<data>/secret.key` | created on first start |
 | OTLP ports | `-otlp-grpc`, `-otlp-http` | `:4317`, `:4318` (also served on the main port) |
 

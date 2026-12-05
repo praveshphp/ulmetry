@@ -2,6 +2,15 @@
 
 One dated line (or short block) per milestone.
 
+- 2026-12-05: **Milestone 8 (Customer onboarding + beta with Free and Paid plans) done.**
+  - **Onboarding:** a Welcome page after sign-up (servers, apps, WordPress, just a website) makes an ingest key and notices the first data; organisations without servers land on Uptime or APM.
+  - **WordPress plugin** (PHP 7.4+, any host): page timings and PHP errors, batched in the background with backoff, a settings page with a test button; served by the server as a zip.
+  - **OpenTelemetry logs:** `/v1/logs` (HTTP protobuf/JSON, gRPC), linked to traces.
+  - **Status pages** on a shared status domain (`-status-domain`) and on customers' own domains (CNAME or TXT, Verify, automatic certificates).
+  - **Billing with Stripe:** plan prices (monthly, per host, per GB of logs, per million spans), Checkout, the customer portal, daily usage to Stripe meters, signed webhooks, a 7-day grace period on failed payments, a monthly estimate under Settings → Billing. SaaS servers start with Free and Paid plans. `tools/stripefake` for local testing.
+  - **Fixes found in testing:** the shared status domain couldn't load its page's data; a stray "0" on free plan cards; the usage job contacted Stripe with nobody subscribed.
+  - **Tested:** 194 Go tests (Stripe calls against a fake, webhook signatures, the grace period, status-domain routing, OTLP logs with the official OTLP types and gRPC client); the plugin's core with a PHP harness against a live server (20 checks, including an unreachable server); sign-up → WordPress data → APM and logs, website check, checkout/failed payment/cancel through the fake Stripe, and the status page on its own name in the browser. Not tested against the real Stripe or inside a real WordPress install.
+
 - 2026-12-05: **Milestone 7 (SaaS accounts) done.**
   - **Accounts:** one login, several organisations (owner / admin / viewer in each), an organisation switcher, sign-up (`-signup off|invite|open`) with email confirmation, password reset, and invitations by email (or a link to copy when there is no SMTP).
   - **Two-factor login:** authenticator-app codes with a QR code, 10 recovery codes, no code reuse; owners can require it for everyone.
