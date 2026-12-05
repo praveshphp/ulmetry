@@ -20,6 +20,7 @@ import (
 	"github.com/praveshphp/ulmetry/internal/alert"
 	"github.com/praveshphp/ulmetry/internal/api"
 	"github.com/praveshphp/ulmetry/internal/auth"
+	"github.com/praveshphp/ulmetry/internal/backup"
 	"github.com/praveshphp/ulmetry/internal/hosts"
 	"github.com/praveshphp/ulmetry/internal/ingest"
 	"github.com/praveshphp/ulmetry/internal/otlp"
@@ -48,6 +49,9 @@ type Config struct {
 	SMTP                alert.SMTPConfig
 	BlockPrivateTargets bool          // uptime checks may not target private addresses
 	TraceRetention      time.Duration // default 3 days
+	BackupDir           string        // "" = backups off
+	BackupEvery         time.Duration // scheduled backup interval (0 = on request only)
+	BackupKeep          int           // backups to keep
 	TraceSampleRate     float64       // share of ordinary traces kept (default 0.1)
 	OTLPGRPCListen      string        // e.g. ":4317" ("" = off; gRPC is also served on the main port)
 	OTLPHTTPListen      string        // e.g. ":4318" ("" = off; /v1/traces is also on the main port)
@@ -109,13 +113,19 @@ func Run(ctx context.Context, cfg Config) error {
 	receiver := otlp.NewReceiver(keys, pipeline, log)
 	grpcServer := receiver.GRPCServer()
 
+	// Backups of the whole server (all orgs), scheduled and on request.
+	backups := &backup.Service{
+		Src: backup.Sources{DataDir: cfg.DataDir, SQL: store, Metrics: metrics, Logs: logs, Traces: traceStore},
+		Dir: cfg.BackupDir, Every: cfg.BackupEvery, Keep: cfg.BackupKeep, Log: log,
+	}
+
 	mux := http.NewServeMux()
 	mux.Handle("POST /ingest/v1/metrics", ingest.NewMetricsHandler(keys, registry, metrics, log))
 	mux.Handle("POST /ingest/v1/logs", ingest.NewLogsHandler(keys, registry, logs, log))
 	mux.Handle("POST /v1/traces", receiver) // OTLP/HTTP on the main port too
 	api.New(api.Deps{
 		Store: store, Sessions: auth.NewSessionCache(store, time.Minute), Hosts: registry, Query: engine, Logs: logs,
-		Uptime: checks, Prober: prober, Alerts: alerts, Traces: traceStore, Notify: dispatcher, Secrets: box, EmailOn: cfg.SMTP.Enabled(),
+		Uptime: checks, Prober: prober, Alerts: alerts, Traces: traceStore, Backups: backups, Metrics: metrics, Notify: dispatcher, Secrets: box, EmailOn: cfg.SMTP.Enabled(),
 		Log: log, SecureCookies: cfg.SecureCookies,
 	}).Register(mux)
 	mux.Handle("/", web.Handler())
@@ -157,6 +167,7 @@ func Run(ctx context.Context, cfg Config) error {
 	start(dispatcher.Run)
 	start(alerts.Run)
 	start(traceStore.Run)
+	start(backups.Run)
 	// The pipeline gets its own context: on shutdown it must hand its last
 	// traces to the store before the store closes.
 	pipeCtx, stopPipe := context.WithCancel(context.Background())

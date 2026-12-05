@@ -6,6 +6,8 @@
 //	ulm-server key create -data ./data -org 1 -name web-servers
 //	ulm-server key revoke -data ./data -org 1 -id 3
 //	ulm-server user create -data ./data -org 1 -email a@b.c
+//	ulm-server backup -data ./data -out ./backups           # server stopped
+//	ulm-server restore -in backup.tar.zst -data ./data-new
 package main
 
 import (
@@ -37,10 +39,12 @@ Commands:
   key create    create an API key for an org
   key revoke    revoke an API key
   user create   add a user to an org
+  backup        back up a stopped server's data folder (a running server: use -backup-dir)
+  restore       restore a backup into a new data folder
   version       print the version
 
 Run "ulm-server <command> -h" for a command's flags.
-Every flag can also be set with an env var: -data → ULM_DATA, -listen → ULM_LISTEN.
+Some flags also read an env var; "-h" on a command shows which (e.g. -data → ULM_DATA).
 Email alerts use ULM_SMTP_HOST, ULM_SMTP_PORT (587), ULM_SMTP_USER, ULM_SMTP_PASS, ULM_SMTP_FROM.
 Channel secrets are encrypted with ULM_SECRET_KEY or <data>/secret.key (back it up).
 `
@@ -60,6 +64,10 @@ func main() {
 		err = subcommand(args, map[string]func([]string) error{"create": cmdKeyCreate, "revoke": cmdKeyRevoke})
 	case "user":
 		err = subcommand(args, map[string]func([]string) error{"create": cmdUserCreate})
+	case "backup":
+		err = cmdBackup(args)
+	case "restore":
+		err = cmdRestore(args)
 	case "version", "-version", "--version":
 		fmt.Println("ulm-server", version.Version)
 	case "-h", "--help", "help":
@@ -112,6 +120,9 @@ func cmdServe(args []string) error {
 	sampleRate := fs.Float64("trace-sample-rate", 0.1, "share of ordinary traces kept (errors and slow traces are always kept)")
 	otlpGRPC := fs.String("otlp-grpc", env("ULM_OTLP_GRPC", ":4317"), "OTLP gRPC listen address, empty to disable (env ULM_OTLP_GRPC)")
 	otlpHTTP := fs.String("otlp-http", env("ULM_OTLP_HTTP", ":4318"), "OTLP HTTP listen address, empty to disable (env ULM_OTLP_HTTP)")
+	backupDir := fs.String("backup-dir", os.Getenv("ULM_BACKUP_DIR"), "folder for backups; empty disables them (env ULM_BACKUP_DIR)")
+	backupEvery := fs.Duration("backup-every", 24*time.Hour, "time between scheduled backups when -backup-dir is set (0 = only on request)")
+	backupKeep := fs.Int("backup-keep", 7, "number of backups to keep")
 	debug := fs.Bool("debug", false, "debug logging")
 	fs.Parse(args)
 
@@ -136,6 +147,7 @@ func cmdServe(args []string) error {
 		DataDir: *data, Listen: *listen, Retention: *retention, Retention1m: *retention1m, Retention1h: *retention1h, LogRetention: *logRetention, SecureCookies: *secure,
 		PublicURL: *publicURL, SMTP: smtpCfg, BlockPrivateTargets: *blockPrivate, Log: log,
 		TraceRetention: *traceRetention, TraceSampleRate: *sampleRate, OTLPGRPCListen: *otlpGRPC, OTLPHTTPListen: *otlpHTTP,
+		BackupDir: *backupDir, BackupEvery: *backupEvery, BackupKeep: *backupKeep,
 	})
 }
 

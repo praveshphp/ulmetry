@@ -424,3 +424,26 @@ func (c clampQuerier) Select(ctx context.Context, sorted bool, hints *storage.Se
 	}
 	return c.Querier.Select(ctx, sorted, hints, ms...)
 }
+
+// Snapshot writes an org's metrics into dst (which must not exist): a TSDB
+// snapshot (hard-linked blocks plus the in-memory head written as a block)
+// for raw data and each rollup, and the rollup watermarks.
+func (m *Manager) Snapshot(org int64, dst string) error {
+	for _, res := range []Resolution{Raw, Res1m, Res1h} {
+		if _, err := os.Stat(m.dir(dbKey{org, res})); err != nil {
+			continue
+		}
+		out := filepath.Join(dst, res.dirName())
+		if err := m.UseRes(org, res, func(db *tsdb.DB) error { return db.Snapshot(out, true) }); err != nil {
+			return err
+		}
+	}
+	m.stateMu.Lock()
+	st := *m.loadState(org)
+	m.stateMu.Unlock()
+	if st == (rollupState{}) {
+		return nil
+	}
+	b, _ := json.Marshal(st)
+	return os.WriteFile(filepath.Join(dst, "rollup.json"), b, 0o640)
+}

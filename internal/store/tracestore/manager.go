@@ -39,6 +39,10 @@ func NewManager(dataDir string, opts Options, log *slog.Logger) *Manager {
 	return &Manager{dataDir: dataDir, opts: opts, log: log, cache: pebble.NewCache(8 << 20), stores: map[int64]*store{}}
 }
 
+func (m *Manager) dir(org int64) string {
+	return filepath.Join(m.dataDir, "orgs", strconv.FormatInt(org, 10), "traces")
+}
+
 func (m *Manager) get(org int64) (*store, error) {
 	if org <= 0 {
 		return nil, fmt.Errorf("tracestore: invalid org id %d", org)
@@ -51,8 +55,7 @@ func (m *Manager) get(org int64) (*store, error) {
 	if s, ok := m.stores[org]; ok {
 		return s, nil
 	}
-	dir := filepath.Join(m.dataDir, "orgs", strconv.FormatInt(org, 10), "traces")
-	s, err := openStore(dir, m.opts, m.cache, m.log.With("org_id", org))
+	s, err := openStore(m.dir(org), m.opts, m.cache, m.log.With("org_id", org))
 	if err != nil {
 		return nil, err
 	}
