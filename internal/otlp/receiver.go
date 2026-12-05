@@ -33,6 +33,7 @@ type Sink interface {
 type Receiver struct {
 	keys  *auth.KeyCache
 	quota *quota.Service // optional plan limits
+	logs  LogSink        // optional: OTLP logs (see logs.go)
 	sink  Sink
 	log   *slog.Logger
 }
@@ -88,31 +89,11 @@ func (r *Receiver) export(orgID int64, req *otlpv1.ExportTraceServiceRequest) (*
 // ServeHTTP implements OTLP/HTTP: POST /v1/traces with a protobuf or JSON
 // body, optionally gzip-compressed.
 func (r *Receiver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
-	if req.Method != http.MethodPost {
-		http.Error(w, "POST only", http.StatusMethodNotAllowed)
-		return
-	}
-	orgID, ok := r.orgFor(req.Header.Get("Authorization"))
+	orgID, raw, isJSON, ok := r.readExport(w, req)
 	if !ok {
-		http.Error(w, "invalid or missing ingest key (Authorization: Bearer <key>)", http.StatusUnauthorized)
 		return
 	}
-	var body io.Reader = http.MaxBytesReader(w, req.Body, maxBody)
-	if req.Header.Get("Content-Encoding") == "gzip" {
-		zr, err := gzip.NewReader(body)
-		if err != nil {
-			http.Error(w, "bad gzip body", http.StatusBadRequest)
-			return
-		}
-		defer zr.Close()
-		body = io.LimitReader(zr, maxBody+1)
-	}
-	raw, err := io.ReadAll(body)
-	if err != nil || len(raw) > maxBody {
-		http.Error(w, "body too large or unreadable", http.StatusRequestEntityTooLarge)
-		return
-	}
-	isJSON := strings.HasPrefix(req.Header.Get("Content-Type"), "application/json")
+	var err error
 	msg := &otlpv1.ExportTraceServiceRequest{}
 	if isJSON {
 		err = decodeJSON(raw, msg)
@@ -151,6 +132,37 @@ func (r *Receiver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	out, _ := resp.MarshalVT()
 	w.Header().Set("Content-Type", "application/x-protobuf")
 	w.Write(out)
+}
+
+// readExport does what every OTLP/HTTP export shares: POST only, the
+// ingest key, an optionally gzipped body with a size cap. It writes the
+// error itself and reports ok=false.
+func (r *Receiver) readExport(w http.ResponseWriter, req *http.Request) (orgID int64, raw []byte, isJSON, ok bool) {
+	if req.Method != http.MethodPost {
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return 0, nil, false, false
+	}
+	orgID, ok = r.orgFor(req.Header.Get("Authorization"))
+	if !ok {
+		http.Error(w, "invalid or missing ingest key (Authorization: Bearer <key>)", http.StatusUnauthorized)
+		return 0, nil, false, false
+	}
+	var body io.Reader = http.MaxBytesReader(w, req.Body, maxBody)
+	if req.Header.Get("Content-Encoding") == "gzip" {
+		zr, err := gzip.NewReader(body)
+		if err != nil {
+			http.Error(w, "bad gzip body", http.StatusBadRequest)
+			return 0, nil, false, false
+		}
+		defer zr.Close()
+		body = io.LimitReader(zr, maxBody+1)
+	}
+	raw, err := io.ReadAll(body)
+	if err != nil || len(raw) > maxBody {
+		http.Error(w, "body too large or unreadable", http.StatusRequestEntityTooLarge)
+		return 0, nil, false, false
+	}
+	return orgID, raw, strings.HasPrefix(req.Header.Get("Content-Type"), "application/json"), true
 }
 
 // ---- gRPC ----
@@ -234,6 +246,9 @@ func (r *Receiver) grpcExport(ctx context.Context, in *otlpv1.ExportTraceService
 func (r *Receiver) GRPCServer() *grpc.Server {
 	s := grpc.NewServer(grpc.ForceServerCodecV2(vtCodec{}), grpc.MaxRecvMsgSize(maxBody))
 	s.RegisterService(&traceServiceDesc, r)
+	if r.logs != nil {
+		s.RegisterService(&logsServiceDesc, r)
+	}
 	return s
 }
 

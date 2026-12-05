@@ -54,7 +54,7 @@ func ingestURL(cfg Config) string {
 // isIngestPath: what agents and apps use (plus health checks, which a load
 // balancer may call on either name).
 func isIngestPath(p string) bool {
-	return strings.HasPrefix(p, "/ingest/") || p == "/v1/traces" || p == "/install.sh" ||
+	return strings.HasPrefix(p, "/ingest/") || p == "/v1/traces" || p == "/v1/logs" || p == "/install.sh" ||
 		strings.HasPrefix(p, "/download/") || p == "/api/v1/health"
 }
 
@@ -81,7 +81,7 @@ func splitDomains(cfg Config, next http.Handler) http.Handler {
 			}
 			http.Error(w, "This address only receives monitoring data. The dashboard is at "+cfg.PublicURL, http.StatusNotFound)
 			return
-		case host == app && app != "" && ingest != "" && (strings.HasPrefix(r.URL.Path, "/ingest/") || r.URL.Path == "/v1/traces"):
+		case host == app && app != "" && ingest != "" && (strings.HasPrefix(r.URL.Path, "/ingest/") || r.URL.Path == "/v1/traces" || r.URL.Path == "/v1/logs"):
 			http.Error(w, "Send monitoring data to https://"+ingest, http.StatusNotFound)
 			return
 		}

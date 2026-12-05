@@ -138,7 +138,7 @@ func Run(ctx context.Context, cfg Config) error {
 	// sampling) -> trace store.
 	traceStore := tracestore.NewManager(cfg.DataDir, tracestore.Options{Retention: cfg.TraceRetention}, log)
 	pipeline := traces.New(traceStore, metrics, traces.Options{SampleRate: cfg.TraceSampleRate}, log)
-	receiver := otlp.NewReceiver(keys, pipeline, log).WithQuota(quotas)
+	receiver := otlp.NewReceiver(keys, pipeline, log).WithQuota(quotas).WithLogs(logs)
 	grpcServer := receiver.GRPCServer()
 
 	stats := &selfstats.Sampler{} // ingest rates for the Server page
@@ -155,6 +155,7 @@ func Run(ctx context.Context, cfg Config) error {
 	mux.Handle("GET /ingest/v1/config", ingest.NewConfigHandler(keys, store, agentConf))
 	mux.Handle("POST /ingest/v1/logs", ingest.NewLogsHandler(keys, registry, logs, log).WithQuota(quotas))
 	mux.Handle("POST /v1/traces", receiver) // OTLP/HTTP on the main port too
+	mux.HandleFunc("POST /v1/logs", receiver.ServeLogs)
 
 	// Account emails (verification, password reset, invites) go out over
 	// the same SMTP settings as email alerts.
@@ -359,6 +360,7 @@ func startOTLP(cfg Config, r *otlp.Receiver, g *grpc.Server, tlsCfg *tls.Config,
 		}
 		mux := http.NewServeMux()
 		mux.Handle("POST /v1/traces", r)
+		mux.HandleFunc("POST /v1/logs", r.ServeLogs)
 		hs := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 60 * time.Second}
 		hs.Protocols = new(http.Protocols)
 		hs.Protocols.SetHTTP1(true)

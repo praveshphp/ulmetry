@@ -1,6 +1,6 @@
 // OTLP trace messages (OpenTelemetry protocol), wire-compatible with
 // opentelemetry-proto v1: common/v1, resource/v1, trace/v1 and
-// collector/trace/v1. Field numbers and types match upstream exactly;
+// collector/trace/v1, logs/v1 and collector/logs/v1. Field numbers and types match upstream exactly;
 // compatibility is tested against the official Go SDK exporters.
 //
 // The proto package is renamed (ulmetry.otlp.v1) so these generated types
@@ -136,5 +136,50 @@ message ExportTraceServiceResponse {
 
 message ExportTracePartialSuccess {
   int64 rejected_spans = 1;
+  string error_message = 2;
+}
+
+// ---- logs/v1 (milestone 8) ----
+
+message ResourceLogs {
+  Resource resource = 1;
+  repeated ScopeLogs scope_logs = 2;
+  string schema_url = 3;
+}
+
+message ScopeLogs {
+  InstrumentationScope scope = 1;
+  repeated LogRecord log_records = 2;
+  string schema_url = 3;
+}
+
+message LogRecord {
+  reserved 4;
+  fixed64 time_unix_nano = 1;
+  fixed64 observed_time_unix_nano = 11;
+  // SeverityNumber upstream is an enum; an int32 has the same wire form.
+  int32 severity_number = 2;
+  string severity_text = 3;
+  AnyValue body = 5;
+  repeated KeyValue attributes = 6;
+  uint32 dropped_attributes_count = 7;
+  fixed32 flags = 8;
+  bytes trace_id = 9;
+  bytes span_id = 10;
+  string event_name = 12;
+}
+
+// ---- collector/logs/v1 ----
+
+message ExportLogsServiceRequest {
+  repeated ResourceLogs resource_logs = 1;
+}
+
+message ExportLogsServiceResponse {
+  ExportLogsPartialSuccess partial_success = 1;
+}
+
+message ExportLogsPartialSuccess {
+  int64 rejected_log_records = 1;
   string error_message = 2;
 }
