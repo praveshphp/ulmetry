@@ -168,6 +168,8 @@ function DashboardView({ id, theme, onUnauthorized }) {
     return next;
   });
   const save = async () => {
+    // A panel still open in the editor would be lost silently.
+    if (editing) return setError('Finish the open panel first: "Add to dashboard" (or Cancel it), then Save.');
     try {
       const d = await api.saveDashboard(id, draft.name, draft.spec);
       setDash(d);
@@ -229,6 +231,7 @@ function DashboardView({ id, theme, onUnauthorized }) {
         onSave={(p) => {
           setPanels((ps) => (editing === 'new' ? [...ps, p] : ps.map((x) => (x.id === p.id ? p : x))));
           setEditing(null);
+          setError(null);
         }} />}
       {panels.length === 0 && !editing && (
         <div class="card empty help"><p><b>This dashboard is empty.</b></p><p class="muted">{draft ? 'Use “Add panel” to add a chart, a number, a log histogram or uptime checks.' : 'Press Edit to add panels.'}</p></div>
@@ -364,16 +367,23 @@ function PanelEditor({ panel, onSave, onCancel }) {
 
   const set = (k) => (e) => setP({ ...p, [k]: e.currentTarget.type === 'number' ? Number(e.currentTarget.value) : e.currentTarget.value });
   const setQuery = (i, k, v) => setP({ ...p, queries: p.queries.map((q, j) => (j === i ? { ...q, [k]: v } : q)) });
+  const built = () => ({ query: buildQuery(b), label: b.byHost ? '{{host}}' : '' });
   const addBuilt = () => {
     if (!b.metric) return;
-    setP({ ...p, title: p.title || b.metric, queries: [...p.queries, { query: buildQuery(b), label: b.byHost ? '{{host}}' : '' }] });
+    setP({ ...p, title: p.title || b.metric, queries: [...p.queries, built()] });
+    setB({ ...b, metric: '' }); // ready for the next one; it can't be added twice by accident
   };
   const needsQuery = p.type === 'timeseries' || p.type === 'stat';
   const submit = (e) => {
     e.preventDefault();
-    if (!p.title.trim()) return setErr('Give the panel a title.');
-    if (needsQuery && !p.queries.some((q) => q.query.trim())) return setErr('Add at least one query.');
-    const out = { ...p, title: p.title.trim(), queries: needsQuery ? p.queries.filter((q) => q.query.trim()) : [] };
+    // A metric typed in the builder but not added yet counts too: people
+    // expect "Add to dashboard" to use what they just picked.
+    let queries = p.queries;
+    if (needsQuery && b.metric.trim() && !queries.some((q) => q.query === buildQuery(b))) queries = [...queries, built()];
+    const title = p.title.trim() || (needsQuery && b.metric.trim()) || '';
+    if (!title) return setErr('Give the panel a title.');
+    if (needsQuery && !queries.some((q) => q.query.trim())) return setErr('Pick a metric (or write a query) for the panel.');
+    const out = { ...p, title, queries: needsQuery ? queries.filter((q) => q.query.trim()) : [] };
     if (p.type !== 'logs') delete out.logs;
     if (!needsQuery) delete out.unit;
     onSave(out);
@@ -383,7 +393,7 @@ function PanelEditor({ panel, onSave, onCancel }) {
     <form class="card editor panel-editor" onSubmit={submit}>
       <h2>{panel ? 'Edit panel' : 'New panel'}</h2>
       <div class="form-grid">
-        <label>Title<input value={p.title} onInput={set('title')} maxLength={120} required /></label>
+        <label>Title<input value={p.title} onInput={set('title')} maxLength={120} /></label>
         <label>Type
           <select value={p.type} onChange={set('type')}>
             <option value="timeseries">Chart</option>

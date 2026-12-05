@@ -272,3 +272,26 @@ func syncChecks(t *testing.T, e *testEnv) {
 	cancel()
 	<-done
 }
+
+// Leaving your only org keeps you signed in without one, and you can sign
+// in again later (this used to fail with a 500).
+func TestNoOrgLogin(t *testing.T) {
+	e := newTestEnv(t)
+	viewer := e.login(t, "viewer@example.com", "viewer-password")
+	var me meResponse
+	e.get(t, "/api/v1/auth/me", viewer, &me)
+	if code, _, _ := e.call(t, "DELETE", "/api/v1/members/"+itoa(me.User.ID), viewer, "", nil); code != http.StatusNoContent {
+		t.Fatalf("leave: %d", code)
+	}
+	code, body, _ := e.call(t, "GET", "/api/v1/auth/me", viewer, "", nil)
+	if code != 200 || body["org"] != nil {
+		t.Fatalf("me after leaving = %d %v", code, body)
+	}
+	if code, body, _ := e.call(t, "GET", "/api/v1/hosts", viewer, "", nil); code != http.StatusForbidden || body["code"] != "no_org" {
+		t.Errorf("data without an org = %d %v", code, body)
+	}
+	code, body, _ = e.call(t, "POST", "/api/v1/auth/login", "", "", map[string]string{"email": "viewer@example.com", "password": "viewer-password"})
+	if code != 200 || body["org"] != nil {
+		t.Fatalf("login without an org = %d %v", code, body)
+	}
+}

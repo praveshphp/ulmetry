@@ -19,8 +19,10 @@ export function Setup({ me }) {
   // (-ingest-domain), else to this address.
   const ingest = me?.ingest_url ? new URL(me.ingest_url) : location;
   const origin = ingest.origin;
-  const host = ingest.hostname;
-  const otlpHTTP = ingest.port === '' ? origin : `${ingest.protocol}//${host}:4318`;
+  // The main address also serves OTLP (/v1/traces, /v1/logs, and gRPC by
+  // content type), whatever -otlp-http/-otlp-grpc are set to, so it is
+  // the one address that always works.
+  const otlpHTTP = origin;
   const [tab, setTab] = useState('php');
   const tabs = [['php', 'PHP / CakePHP'], ['wp', 'WordPress'], ['python', 'Python'], ['logs', 'Trace IDs in logs'], ['agent', 'Server agent']];
   return (
@@ -89,7 +91,7 @@ OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf \\
 OTEL_EXPORTER_OTLP_ENDPOINT=${otlpHTTP} \\
 OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer ulm_YOUR_KEY" \\
 opentelemetry-instrument python app.py`}</Code>
-          <p class="muted">gRPC works too: <code>OTEL_EXPORTER_OTLP_PROTOCOL=grpc</code> with endpoint <code>{`http://${host}:4317`}</code>.</p>
+          <p class="muted">gRPC works too: <code>OTEL_EXPORTER_OTLP_PROTOCOL=grpc</code> with endpoint <code>{origin}</code> (the same address).</p>
         </>}
         {tab === 'logs' && <>
           <h2>Link logs and traces</h2>

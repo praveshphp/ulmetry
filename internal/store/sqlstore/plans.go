@@ -360,7 +360,13 @@ func (s *Store) SuspendOrg(ctx context.Context, orgID int64, on bool, reason str
 // DeleteOrg deletes an org's config rows (hosts, checks, keys, members…
 // through ON DELETE CASCADE). Its data folder is removed by the caller.
 func (s *Store) DeleteOrg(ctx context.Context, orgID int64) error {
-	return affectedOne(s.db.ExecContext(ctx, `DELETE FROM orgs WHERE id = ?`, orgID))
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := affectedOne(tx.ExecContext(ctx, `DELETE FROM orgs WHERE id = ?`, orgID)); err != nil {
+			return err
+		}
+		// Members stay signed in, on another of their orgs (or none).
+		return moveSessions(ctx, tx, orgID, 0)
+	})
 }
 
 // UserSummary is one row of the super-admin user list.

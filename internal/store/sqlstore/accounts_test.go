@@ -100,13 +100,49 @@ func TestMembershipsAndOwners(t *testing.T) {
 		t.Errorf("memberships = %+v", ms)
 	}
 
-	// Removing a member ends their sessions in that org only.
+	// Removing a member keeps them signed in, without that org: their
+	// session moves to another org they belong to, or to none.
+	other, _ := s.CreateOrg(ctx, "Other", "other")
+	s.AddMember(ctx, other.ID, u.ID, RoleViewer)
 	tok, _ := s.CreateSession(ctx, u.ID, o.ID, time.Hour)
 	if err := s.RemoveMember(ctx, o.ID, u.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.LookupSession(ctx, tok); !errors.Is(err, ErrNotFound) {
-		t.Errorf("session survived removal: %v", err)
+	sess, err := s.LookupSession(ctx, tok)
+	if err != nil || sess.OrgID != other.ID || sess.Role != RoleViewer {
+		t.Errorf("after removal: %+v, %v (want the other org)", sess, err)
+	}
+	if err := s.RemoveMember(ctx, other.ID, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if sess, err := s.LookupSession(ctx, tok); err != nil || sess.OrgID != 0 || sess.Role != "" {
+		t.Errorf("after leaving the last org: %+v, %v (want no org)", sess, err)
+	}
+	// A user without any org can still sign in (a session with no org).
+	if _, err := s.CreateSession(ctx, u.ID, 0, time.Hour); err != nil {
+		t.Errorf("session without an org: %v", err)
+	}
+}
+
+// Deleting an org keeps its members signed in, on another of their orgs.
+func TestDeleteOrgMovesSessions(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	a, _ := s.CreateOrg(ctx, "A", "a")
+	b, _ := s.CreateOrg(ctx, "B", "b")
+	u, _ := s.CreateUser(ctx, a.ID, "u@example.com", "password1", RoleOwner)
+	s.AddMember(ctx, b.ID, u.ID, RoleAdmin)
+	solo, _ := s.CreateUser(ctx, a.ID, "solo@example.com", "password1", RoleViewer)
+	tu, _ := s.CreateSession(ctx, u.ID, a.ID, time.Hour)
+	ts, _ := s.CreateSession(ctx, solo.ID, a.ID, time.Hour)
+	if err := s.DeleteOrg(ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if sess, err := s.LookupSession(ctx, tu); err != nil || sess.OrgID != b.ID || sess.Role != RoleAdmin {
+		t.Errorf("member with another org: %+v, %v", sess, err)
+	}
+	if sess, err := s.LookupSession(ctx, ts); err != nil || sess.OrgID != 0 {
+		t.Errorf("member without another org: %+v, %v", sess, err)
 	}
 }
 

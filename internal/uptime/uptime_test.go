@@ -33,7 +33,9 @@ func TestHTTPProbe(t *testing.T) {
 	p := NewProber(false)
 	ctx := context.Background()
 
-	if r := p.Probe(ctx, httpCheck(srv.URL+"/ok")); !r.OK || r.StatusCode != 200 || r.Duration <= 0 {
+	// Duration can read 0 on Windows, whose clock ticks every ~0.5 ms; a
+	// localhost request is faster than that (/slow below checks timing).
+	if r := p.Probe(ctx, httpCheck(srv.URL+"/ok")); !r.OK || r.StatusCode != 200 || r.Duration < 0 {
 		t.Errorf("/ok = %+v", r)
 	}
 	if r := p.Probe(ctx, httpCheck(srv.URL+"/boom")); r.OK || !strings.Contains(r.Error, "unexpected status 500") {

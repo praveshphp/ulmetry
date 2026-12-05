@@ -298,4 +298,23 @@ CREATE TABLE legal_docs (
     PRIMARY KEY (kind, version)
 ) WITHOUT ROWID;
 `,
+
+	// 9: sessions may have no org (org_id 0): a user who left or lost their
+	// last org can still sign in, and deleting an org no longer signs its
+	// members out (their sessions move to another of their orgs). The
+	// foreign key on org_id made both fail. Existing sessions are kept.
+	`
+CREATE TABLE sessions_new (
+    token_hash BLOB    PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    org_id     INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+);
+INSERT INTO sessions_new SELECT token_hash, user_id, org_id, created_at, expires_at FROM sessions;
+DROP TABLE sessions;
+ALTER TABLE sessions_new RENAME TO sessions;
+CREATE INDEX sessions_expiry ON sessions(expires_at);
+CREATE INDEX sessions_user ON sessions(user_id);
+`,
 }

@@ -338,7 +338,9 @@ func (s *Store) SetMemberRole(ctx context.Context, orgID, userID int64, role str
 	})
 }
 
-// RemoveMember takes a user out of an org and ends their sessions in it.
+// RemoveMember takes a user out of an org. Their sessions open on that org
+// move to another org they belong to (or to none), so leaving doesn't sign
+// them out; they lose access to this org either way.
 func (s *Store) RemoveMember(ctx context.Context, orgID, userID int64) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		if err := keepAnOwner(ctx, tx, orgID, userID); err != nil {
@@ -347,9 +349,22 @@ func (s *Store) RemoveMember(ctx context.Context, orgID, userID int64) error {
 		if err := affectedOne(tx.ExecContext(ctx, `DELETE FROM memberships WHERE org_id = ? AND user_id = ?`, orgID, userID)); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE org_id = ? AND user_id = ?`, orgID, userID)
-		return err
+		return moveSessions(ctx, tx, orgID, userID)
 	})
+}
+
+// moveSessions points sessions open on orgID at another org of the same
+// user (their oldest membership), or at no org (0). With userID 0 it does
+// this for every user (the org is being deleted). Run it after the
+// membership is gone.
+func moveSessions(ctx context.Context, tx *sql.Tx, orgID, userID int64) error {
+	_, err := tx.ExecContext(ctx, `
+		UPDATE sessions SET org_id = COALESCE((
+			SELECT m.org_id FROM memberships m
+			WHERE m.user_id = sessions.user_id AND m.org_id != ?
+			ORDER BY m.created_at, m.org_id LIMIT 1), 0)
+		WHERE org_id = ? AND (? = 0 OR user_id = ?)`, orgID, orgID, userID, userID)
+	return err
 }
 
 // keepAnOwner fails if userID is the only owner of orgID.

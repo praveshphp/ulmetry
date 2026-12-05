@@ -2,6 +2,8 @@
 
 One dated line (or short block) per milestone.
 
+- 2026-12-06: **Full regression test** of the production build (Linux, agents embedded) in SaaS mode inside WSL, with the real agent, OTLP traces and logs (HTTP and gRPC, main port too), the WordPress harness, fake SMTP and fake Stripe: about 150 scripted checks plus every page in the browser in dark and light mode. **Fixed:** a user without any organisation could not sign in (500), and leaving or deleting the open organisation signed people out instead of moving them to another of their organisations (migration 9: sessions may have no organisation); the dashboard panel editor ignored a metric picked but not "added" and Save silently dropped an open panel; the Setup page pointed OpenTelemetry at port 4318 even when another port was configured (it now uses the main address, which always serves OTLP); a flaky Windows-only uptime test.
+
 - 2026-12-05: **Milestone 9 (Public launch: free trial replaces the Free plan) done.**
   - **Trial switch:** Admin → Plans → "Make it a trial…" turns the Free plan into a trial (30 days for new sign-ups, a notice period for existing organisations, an upgrade offer); a countdown banner on every page and reminder emails 30, 7 and 1 days before the end.
   - **Retention by plan:** metric, log and trace days per plan, applied without restarts; shown under Settings → Organisation. Closed log and trace stores now get a daily retention pass too.
