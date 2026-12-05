@@ -3,6 +3,7 @@ package metricstore
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
@@ -93,5 +94,48 @@ func TestInvalidOrg(t *testing.T) {
 	m := newTest(t)
 	if err := m.Use(0, func(*tsdb.DB) error { return nil }); err == nil {
 		t.Error("org 0 accepted")
+	}
+}
+
+// An org's plan caps its retention, and a change reaches open TSDBs.
+func TestOrgRetention(t *testing.T) {
+	var mu sync.Mutex
+	caps := map[int64]time.Duration{1: 7 * 24 * time.Hour}
+	m := New(t.TempDir(), Options{IdleTimeout: time.Minute, OrgRetention: func(org int64) time.Duration {
+		mu.Lock()
+		defer mu.Unlock()
+		return caps[org]
+	}}, slog.New(slog.DiscardHandler))
+	t.Cleanup(func() { m.Close() })
+
+	if got := m.Retention(1, Raw); got != 7*24*time.Hour {
+		t.Errorf("org 1 raw = %v, want the plan's 7 days", got)
+	}
+	if got := m.Retention(1, Res1h); got != 7*24*time.Hour {
+		t.Errorf("org 1 rollups = %v, want 7 days too", got)
+	}
+	if got := m.Retention(2, Raw); got != 15*24*time.Hour {
+		t.Errorf("org 2 = %v, want the server's 15 days", got)
+	}
+	mu.Lock()
+	caps[2] = 400 * 24 * time.Hour // longer than the server allows
+	mu.Unlock()
+	if got := m.Retention(2, Res1h); got != 365*24*time.Hour {
+		t.Errorf("org 2 capped at %v, want the server maximum", got)
+	}
+
+	appendOne(t, m, 1, "up", time.Now().UnixMilli(), 1)
+	mu.Lock()
+	caps[1] = 2 * 24 * time.Hour
+	mu.Unlock()
+	m.applyRetention()
+	m.mu.Lock()
+	got := m.dbs[dbKey{1, Raw}].retention
+	m.mu.Unlock()
+	if got != 2*24*time.Hour {
+		t.Errorf("open TSDB retention = %v after the change", got)
+	}
+	if countSeries(t, m, 1, "up") != 1 {
+		t.Error("data lost by applying the new retention")
 	}
 }

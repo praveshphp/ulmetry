@@ -37,8 +37,9 @@ type State struct {
 	StatusCode          int
 	ConsecutiveFailures int
 	TLSExpiry           time.Time
-	IncidentID          int64     // open incident, 0 if none
-	DownSince           time.Time // start of the open incident
+	IncidentID          int64          // open incident, 0 if none
+	DownSince           time.Time      // start of the open incident
+	Regions             []RegionResult // latest result per region (with remote probes)
 }
 
 // maxConcurrent bounds how many probes run at once across all orgs.
@@ -51,6 +52,7 @@ type Service struct {
 	log     *slog.Logger
 	probe   func(ctx context.Context, c sqlstore.Check) Result // replaced in tests
 	now     func() time.Time
+	region  string // this server's own region name
 
 	mu      sync.Mutex
 	entries map[int64]*entry
@@ -64,12 +66,13 @@ type entry struct {
 	running   bool
 	firstFail time.Time // first failure of the current failure run
 	state     State
+	regions   map[string]RegionResult // latest result per region, this server's included
 }
 
 // NewService creates the check scheduler.
 func NewService(store *sqlstore.Store, metrics *metricstore.Manager, prober *Prober, log *slog.Logger) *Service {
 	return &Service{
-		store: store, metrics: metrics, log: log, probe: prober.Probe, now: time.Now,
+		store: store, metrics: metrics, log: log, probe: prober.Probe, now: time.Now, region: DefaultRegion,
 		entries: map[int64]*entry{},
 		reload:  make(chan struct{}, 1),
 		sem:     make(chan struct{}, maxConcurrent),
@@ -200,6 +203,22 @@ func (s *Service) record(ctx context.Context, c sqlstore.Check, at time.Time, r 
 		s.entries[c.ID] = e
 	}
 	e.running = false
+	// This server's result is its region's vote; with remote probes, the
+	// check fails only when enough regions agree (see vote).
+	local := RegionResult{Region: s.region, At: at, OK: r.OK, DurationMs: float64(r.Duration) / float64(time.Millisecond),
+		Error: truncate(r.Error, 300), StatusCode: r.StatusCode}
+	if e.regions == nil {
+		e.regions = map[string]RegionResult{}
+	}
+	e.regions[s.region] = local
+	if failing, down, n := vote(e, at); n > 1 {
+		if failing && r.OK {
+			r.OK = false
+			r.Error = down[0] + ": " + e.regions[down[0]].Error
+		} else if !failing && !r.OK {
+			r.OK, r.Error = true, "" // only this region fails: not down
+		}
+	}
 	st := &e.state
 	st.Name, st.Target, st.Kind = c.Name, c.Target, c.Kind
 	st.LastAt, st.LastDuration, st.LastError, st.StatusCode = at, r.Duration, r.Error, r.StatusCode
@@ -249,6 +268,7 @@ func (s *Service) record(ctx context.Context, c sqlstore.Check, at time.Time, r 
 		}
 	}
 	s.writeMetrics(ctx, c, at, r)
+	s.writeRegionMetrics(ctx, c, local)
 }
 
 // writeMetrics stores the result in the org's TSDB.
@@ -285,7 +305,9 @@ func (s *Service) States(orgID int64) map[int64]State {
 	out := map[int64]State{}
 	for id, e := range s.entries {
 		if e.state.OrgID == orgID {
-			out[id] = e.state
+			st := e.state
+			st.Regions = regionList(e)
+			out[id] = st
 		}
 	}
 	return out

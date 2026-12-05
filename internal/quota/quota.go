@@ -384,3 +384,44 @@ func subUsage(a, b sqlstore.Usage) sqlstore.Usage {
 		DroppedSpans: a.DroppedSpans - b.DroppedSpans,
 	}
 }
+
+// plan returns an org's effective plan and scrub flags (zero values for an
+// unknown org or a nil Service).
+func (s *Service) plan(orgID int64) (sqlstore.Plan, int) {
+	if s == nil {
+		return sqlstore.Plan{}, 0
+	}
+	o := s.get(orgID)
+	if o == nil {
+		return sqlstore.Plan{}, 0
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.limit.Plan, o.limit.Scrub
+}
+
+func days(n int) time.Duration { return time.Duration(n) * 24 * time.Hour }
+
+// MetricRetention returns the org plan's cap on metric retention (0 = none).
+func (s *Service) MetricRetention(orgID int64) time.Duration {
+	p, _ := s.plan(orgID)
+	return days(p.MetricDays)
+}
+
+// LogRetention returns the org plan's cap on log retention (0 = none).
+func (s *Service) LogRetention(orgID int64) time.Duration {
+	p, _ := s.plan(orgID)
+	return days(p.LogDays)
+}
+
+// TraceRetention returns the org plan's cap on trace retention (0 = none).
+func (s *Service) TraceRetention(orgID int64) time.Duration {
+	p, _ := s.plan(orgID)
+	return days(p.TraceDays)
+}
+
+// ScrubFlags returns what to scrub from an org's logs and spans at ingest.
+func (s *Service) ScrubFlags(orgID int64) int {
+	_, f := s.plan(orgID)
+	return f
+}

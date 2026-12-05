@@ -87,8 +87,9 @@ type store struct {
 	readersMu sync.Mutex
 	readers   map[uint32]*os.File
 
-	seq      atomic.Uint64
-	lastUsed atomic.Int64
+	seq        atomic.Uint64
+	lastUsed   atomic.Int64
+	retainedAt time.Time // last retention pass (only used by the manager's Run goroutine)
 }
 
 var crcTable = crc32.MakeTable(crc32.Castagnoli)
@@ -617,7 +618,12 @@ func (s *store) Search(q Query) (out []Summary, partial bool, err error) {
 
 // EnforceRetention deletes segments whose newest span is past retention.
 func (s *store) EnforceRetention(now time.Time) error {
-	cutoff := now.Add(-s.opts.Retention).UnixNano()
+	return s.enforceRetention(now, s.opts.Retention)
+}
+
+// enforceRetention is EnforceRetention with an org-specific period.
+func (s *store) enforceRetention(now time.Time, retention time.Duration) error {
+	cutoff := now.Add(-retention).UnixNano()
 	s.flushMu.Lock()
 	defer s.flushMu.Unlock()
 	expired := map[uint32]bool{}

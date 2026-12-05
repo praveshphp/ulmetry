@@ -18,6 +18,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/prometheus/common/model"
+	"github.com/prometheus/prometheus/config"
 	"github.com/prometheus/prometheus/tsdb"
 	"github.com/prometheus/prometheus/util/compression"
 )
@@ -28,6 +30,11 @@ type Options struct {
 	Retention1m time.Duration // 1-minute rollups (default 90 days)
 	Retention1h time.Duration // 1-hour rollups (default 1 year)
 	IdleTimeout time.Duration // close an org's TSDB after this long unused (default 30 min)
+	// OrgRetention, if set, returns an org's own cap on how long metrics
+	// are kept (its plan; 0 = no cap). It applies to raw data and rollups,
+	// never beyond the server-wide values above. Changes are applied to
+	// open TSDBs within a minute.
+	OrgRetention func(orgID int64) time.Duration
 }
 
 // Manager owns the per-org TSDB instances.
@@ -54,9 +61,10 @@ type dbKey struct {
 
 // orgDB is one open TSDB plus bookkeeping for idle closing.
 type orgDB struct {
-	db       *tsdb.DB
-	refs     int       // callers currently inside Use(); never close while > 0
-	lastUsed time.Time // for idle closing
+	db        *tsdb.DB
+	refs      int           // callers currently inside Use(); never close while > 0
+	lastUsed  time.Time     // for idle closing
+	retention time.Duration // retention it runs with (see applyRetention)
 }
 
 // ErrClosed is returned after Close.
@@ -107,11 +115,12 @@ func (m *Manager) acquire(key dbKey) (*orgDB, error) {
 	}
 	o, ok := m.dbs[key]
 	if !ok {
-		db, err := m.open(key)
+		retention := m.retention(key.org, key.res)
+		db, err := m.open(key, retention)
 		if err != nil {
 			return nil, err
 		}
-		o = &orgDB{db: db}
+		o = &orgDB{db: db, retention: retention}
 		m.dbs[key] = o
 	}
 	o.refs++
@@ -138,14 +147,13 @@ func (m *Manager) dir(key dbKey) string {
 	return filepath.Join(m.OrgDir(key.org), key.res.dirName())
 }
 
-func (m *Manager) open(key dbKey) (*tsdb.DB, error) {
+func (m *Manager) open(key dbKey, retention time.Duration) (*tsdb.DB, error) {
 	orgID := key.org
 	dir := m.dir(key)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, err
 	}
 	opts := tsdb.DefaultOptions()
-	retention := m.retention(key.res)
 	opts.RetentionDuration = retention.Milliseconds()
 	if key.res != Raw {
 		// Rollups hold few samples per series: bigger blocks mean fewer files.
@@ -155,13 +163,7 @@ func (m *Manager) open(key dbKey) (*tsdb.DB, error) {
 	// Prometheus server does) so long-range queries open fewer files.
 	opts.MaxBlockDuration = max(opts.MinBlockDuration, (retention / 10).Milliseconds())
 	opts.WALCompression = compression.Snappy
-	// Agents replay buffered batches after an outage; accept samples up to
-	// 2 h older than the newest one instead of rejecting them.
-	opts.OutOfOrderTimeWindow = (2 * time.Hour).Milliseconds()
-	if key.res != Raw {
-		// A rollup run repeated after a crash rewrites the same (old) buckets.
-		opts.OutOfOrderTimeWindow = (48 * time.Hour).Milliseconds()
-	}
+	opts.OutOfOrderTimeWindow = oooWindow(key.res).Milliseconds()
 	// The defaults suit one big Prometheus. We run one TSDB per org, so
 	// shrink the fixed per-instance costs (series map stripes and the head
 	// chunk write buffer, 4 MiB by default).
@@ -187,6 +189,7 @@ func (m *Manager) RunIdleCloser(ctx context.Context) {
 			return
 		case <-t.C:
 			m.closeIdle(time.Now())
+			m.applyRetention()
 		}
 	}
 }
@@ -256,4 +259,48 @@ func (m *Manager) DropOrg(orgID int64) error {
 		errs = append(errs, db.Close())
 	}
 	return errors.Join(errs...)
+}
+
+// oooWindow is how far back out-of-order samples are accepted. Agents
+// replay buffered batches after an outage, so raw data accepts samples up
+// to 2 h older than the newest one; a rollup run repeated after a crash
+// rewrites the same (old) buckets.
+func oooWindow(res Resolution) time.Duration {
+	if res != Raw {
+		return 48 * time.Hour
+	}
+	return 2 * time.Hour
+}
+
+// applyRetention updates open TSDBs whose org's retention changed (a plan
+// change). The TSDB drops blocks past the new retention at its next
+// compaction check (about once a minute).
+func (m *Manager) applyRetention() {
+	type change struct {
+		key dbKey
+		db  *tsdb.DB
+		ret time.Duration
+	}
+	var changes []change
+	m.mu.Lock()
+	for key, o := range m.dbs {
+		if want := m.retention(key.org, key.res); want != o.retention {
+			o.retention = want
+			changes = append(changes, change{key, o.db, want})
+		}
+	}
+	m.mu.Unlock()
+	for _, c := range changes {
+		// ApplyConfig replaces the whole TSDB section, so the out-of-order
+		// window is passed again with the new retention.
+		cfg := &config.Config{StorageConfig: config.StorageConfig{TSDBConfig: &config.TSDBConfig{
+			OutOfOrderTimeWindow: oooWindow(c.key.res).Milliseconds(),
+			Retention:            &config.TSDBRetentionConfig{Time: model.Duration(c.ret)},
+		}}}
+		if err := c.db.ApplyConfig(cfg); err != nil {
+			m.log.Warn("apply metric retention", "org_id", c.key.org, "err", err)
+			continue
+		}
+		m.log.Info("metric retention changed", "org_id", c.key.org, "resolution", c.key.res.String(), "retention", c.ret)
+	}
 }

@@ -34,6 +34,7 @@ type Org struct {
 	SuspendedAt time.Time // zero = active
 	Suspended   string    // reason shown to the org's users
 	Require2FA  bool      // members must use two-factor login
+	Scrub       int       // what is scrubbed from logs and spans at ingest (internal/scrub flags)
 }
 
 // User is a login. Since milestone 7 a user can belong to several orgs,
@@ -56,13 +57,13 @@ var ErrBadCredentials = errors.New("invalid email or password")
 // slug) is taken.
 var ErrExists = errors.New("already exists")
 
-const orgColumns = `id, name, slug, created_at, plan_id, trial_ends_at, suspended_at, suspended_reason, require_2fa`
+const orgColumns = `id, name, slug, created_at, plan_id, trial_ends_at, suspended_at, suspended_reason, require_2fa, scrub`
 
 // scanOrg reads one row selected with orgColumns.
 func scanOrg(sc interface{ Scan(...any) error }) (Org, error) {
 	var o Org
 	var created, trial, susp int64
-	err := sc.Scan(&o.ID, &o.Name, &o.Slug, &created, &o.PlanID, &trial, &susp, &o.Suspended, &o.Require2FA)
+	err := sc.Scan(&o.ID, &o.Name, &o.Slug, &created, &o.PlanID, &trial, &susp, &o.Suspended, &o.Require2FA, &o.Scrub)
 	o.CreatedAt = time.Unix(created, 0)
 	o.TrialEndsAt = timeOrZero(trial)
 	o.SuspendedAt = timeOrZero(susp)

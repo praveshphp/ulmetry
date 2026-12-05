@@ -72,6 +72,7 @@ type Config struct {
 	StripeKey           string        // Stripe secret key ("" = billing off)
 	StripeWebhookSecret string        // signing secret of the Stripe webhook endpoint
 	StripeAPI           string        // Stripe API base URL (tests; default https://api.stripe.com)
+	Region              string        // name of this server's own uptime probe region (default "main")
 	Log                 *slog.Logger
 }
 
@@ -96,9 +97,6 @@ func Run(ctx context.Context, cfg Config) error {
 		log.Warn("no organisation yet: run `ulm-server init` to create one and get an ingest key")
 	}
 
-	metrics := metricstore.New(cfg.DataDir, metricstore.Options{Retention: cfg.Retention, Retention1m: cfg.Retention1m, Retention1h: cfg.Retention1h}, log)
-	defer metrics.Close()
-
 	keys := auth.NewKeyCache(store, log)
 	if err := keys.Reload(ctx); err != nil {
 		return fmt.Errorf("load api keys: %w", err)
@@ -109,11 +107,18 @@ func Run(ctx context.Context, cfg Config) error {
 	if err := quotas.Load(ctx); err != nil {
 		return fmt.Errorf("load quotas: %w", err)
 	}
+	// Metrics, logs and traces are kept as long as the server flags say,
+	// capped per org by its plan (read from the quota service's copy).
+	metrics := metricstore.New(cfg.DataDir, metricstore.Options{Retention: cfg.Retention, Retention1m: cfg.Retention1m,
+		Retention1h: cfg.Retention1h, OrgRetention: quotas.MetricRetention}, log)
+	defer metrics.Close()
 	registry.AllowNew = quotas.AllowNewHost
 	engine := query.NewEngine(metrics, log)
 	// The log manager seals and closes its stores when its Run job ends
 	// (see the background jobs below).
 	logs := logstore.NewManager(cfg.DataDir, logstore.Options{Retention: cfg.LogRetention}, log)
+	logs.RetentionFor = quotas.LogRetention
+	logs.BeforeAppend = scrubLogs(quotas.ScrubFlags) // the org's scrubbing choices, before anything is stored
 
 	// Uptime checks and alerting.
 	box, err := secrets.Load(cfg.DataDir)
@@ -125,6 +130,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	prober := uptime.NewProber(cfg.BlockPrivateTargets)
 	checks := uptime.NewService(store, metrics, prober, log)
+	checks.SetRegion(cfg.Region)
 	dispatcher := alert.NewDispatcher(store, box, cfg.SMTP, log)
 	counters := alert.NewLogCounters()
 	logs.OnAppend = counters.Observe // count log-match rules at ingest
@@ -148,6 +154,8 @@ func Run(ctx context.Context, cfg Config) error {
 	// OpenTelemetry traces: receiver -> pipeline (request metrics + tail
 	// sampling) -> trace store.
 	traceStore := tracestore.NewManager(cfg.DataDir, tracestore.Options{Retention: cfg.TraceRetention}, log)
+	traceStore.RetentionFor = quotas.TraceRetention
+	traceStore.BeforeAppend = scrubSpans(quotas.ScrubFlags)
 	pipeline := traces.New(traceStore, metrics, traces.Options{SampleRate: cfg.TraceSampleRate}, log)
 	receiver := otlp.NewReceiver(keys, pipeline, log).WithQuota(quotas).WithLogs(logs)
 	grpcServer := receiver.GRPCServer()
@@ -198,7 +206,7 @@ func Run(ctx context.Context, cfg Config) error {
 		Uptime: checks, Prober: prober, Alerts: alerts, Traces: traceStore, Backups: backups, Metrics: metrics, AgentConf: agentConf, Stats: stats, DataDir: cfg.DataDir, Started: time.Now(), Notify: dispatcher, Secrets: box, EmailOn: cfg.SMTP.Enabled(),
 		Billing: billingSvc, StatusShared: cfg.StatusDomain, StatusTarget: cfg.StatusDomain, ServerNames: serverNames(cfg),
 		StatusDomainsChanged: func() { statusHosts.Reload(context.Background()) },
-		Quota:                quotas, Mail: mail, Signup: cfg.Signup, PublicURL: cfg.PublicURL, IngestURL: ingestDomainURL(cfg), TrustProxy: cfg.TrustProxy, MinCheckSeconds: minCheck,
+		Quota:                quotas, Mail: mail, BlockPrivate: cfg.BlockPrivateTargets, Signup: cfg.Signup, PublicURL: cfg.PublicURL, IngestURL: ingestDomainURL(cfg), TrustProxy: cfg.TrustProxy, MinCheckSeconds: minCheck,
 		DeleteOrgData: func(orgID int64) error {
 			return deleteOrgData(cfg.DataDir, orgID, metrics, logs, traceStore)
 		},
@@ -249,6 +257,7 @@ func Run(ctx context.Context, cfg Config) error {
 	start(backups.Run)
 	start(quotas.Run)
 	start(billingSvc.Run)
+	start((&trialReminders{store: store, mail: mail, publicURL: cfg.PublicURL, log: log, now: time.Now}).Run)
 	start(func(ctx context.Context) { stats.Run(ctx.Done(), time.Minute) })
 	// The pipeline gets its own context: on shutdown it must hand its last
 	// traces to the store before the store closes.

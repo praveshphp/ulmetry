@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strconv"
 	"sync"
@@ -29,6 +30,15 @@ type Manager struct {
 	// alert engine counts log-match rules here). It runs in the ingest
 	// request, so it must be fast and must not keep recs.
 	OnAppend func(orgID int64, recs []Record)
+
+	// BeforeAppend, if set before use, may rewrite records before they are
+	// stored, tailed or counted (log scrubbing). It runs in the ingest
+	// request and must not keep recs.
+	BeforeAppend func(orgID int64, recs []Record)
+
+	// RetentionFor, if set before Run, returns an org's own cap on how long
+	// logs are kept (its plan; 0 = no cap, never beyond Options.Retention).
+	RetentionFor func(orgID int64) time.Duration
 
 	mu     sync.Mutex
 	stores map[int64]*store
@@ -82,6 +92,9 @@ func (m *Manager) get(orgID int64) (*store, error) {
 
 // Append stores records for org and forwards them to live-tail subscribers.
 func (m *Manager) Append(orgID int64, recs []Record) error {
+	if m.BeforeAppend != nil {
+		m.BeforeAppend(orgID, recs)
+	}
 	s, err := m.get(orgID)
 	if err != nil {
 		return err
@@ -156,7 +169,8 @@ func validate(q *Query) error {
 func (m *Manager) Run(ctx context.Context) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
-	lastRetention := time.Time{}
+	// The first sweep of closed stores runs 10 minutes after start.
+	lastSweep := timeNow().Add(-sweepEvery + 10*time.Minute)
 	for {
 		select {
 		case <-ctx.Done():
@@ -165,15 +179,16 @@ func (m *Manager) Run(ctx context.Context) {
 			}
 			return
 		case now := <-tick.C:
-			m.tick(now, now.Sub(lastRetention) >= time.Hour)
-			if now.Sub(lastRetention) >= time.Hour {
-				lastRetention = now
+			m.tick(now)
+			if now.Sub(lastSweep) >= sweepEvery {
+				lastSweep = now
+				m.sweepClosed(now)
 			}
 		}
 	}
 }
 
-func (m *Manager) tick(now time.Time, retention bool) {
+func (m *Manager) tick(now time.Time) {
 	m.mu.Lock()
 	stores := make(map[int64]*store, len(m.stores))
 	for id, s := range m.stores {
@@ -193,8 +208,10 @@ func (m *Manager) tick(now time.Time, retention bool) {
 				m.log.Debug("sealed log head", "org_id", id, "took", time.Since(start))
 			}
 		}
-		if retention {
-			if err := s.EnforceRetention(now); err != nil {
+		// Retention runs hourly per store, and soon after it opens.
+		if now.Sub(s.retainedAt) >= time.Hour {
+			s.retainedAt = now
+			if err := s.enforceRetention(now, m.retention(id)); err != nil {
 				m.log.Warn("log retention", "org_id", id, "err", err)
 			}
 		}
@@ -247,3 +264,78 @@ func (m *Manager) DropOrg(orgID int64) error {
 	}
 	return s.Close()
 }
+
+// retention is how long org keeps logs: the server value, capped by the
+// org's plan.
+func (m *Manager) retention(org int64) time.Duration {
+	d := m.opts.Retention
+	if m.RetentionFor != nil {
+		if c := m.RetentionFor(org); c > 0 && c < d {
+			d = c
+		}
+	}
+	return d
+}
+
+// sweepEvery is how often stores that aren't open get a retention pass.
+const sweepEvery = 24 * time.Hour
+
+// sweepClosed applies retention to orgs whose store isn't open (orgs that
+// stopped sending), opening each one briefly in turn.
+func (m *Manager) sweepClosed(now time.Time) {
+	for _, id := range orgDirs(m.dataDir, "logs") {
+		m.mu.Lock()
+		_, open := m.stores[id]
+		closed := m.closed
+		m.mu.Unlock()
+		if open || closed {
+			continue
+		}
+		// Open through get, so a request arriving meanwhile shares this store
+		// instead of opening the folder a second time.
+		s, err := m.get(id)
+		if err != nil {
+			m.log.Warn("log retention sweep", "org_id", id, "err", err)
+			continue
+		}
+		before := s.lastUsed.Load()
+		s.retainedAt = now
+		if err := s.enforceRetention(now, m.retention(id)); err != nil {
+			m.log.Warn("log retention", "org_id", id, "err", err)
+		}
+		// Close it again unless a request used it in the meantime.
+		m.mu.Lock()
+		unused := s.lastUsed.Load() == before && !m.Hub.HasSubscribers(id)
+		if unused {
+			delete(m.stores, id)
+		}
+		m.mu.Unlock()
+		if unused {
+			if err := s.Close(); err != nil {
+				m.log.Warn("close log store", "org_id", id, "err", err)
+			}
+		}
+	}
+}
+
+// orgDirs returns the ids of orgs that have a <data>/orgs/<id>/<sub> folder.
+func orgDirs(dataDir, sub string) []int64 {
+	entries, err := os.ReadDir(filepath.Join(dataDir, "orgs"))
+	if err != nil {
+		return nil
+	}
+	var out []int64
+	for _, e := range entries {
+		id, err := strconv.ParseInt(e.Name(), 10, 64)
+		if err != nil || id <= 0 {
+			continue
+		}
+		if st, err := os.Stat(filepath.Join(dataDir, "orgs", e.Name(), sub)); err == nil && st.IsDir() {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// Retention returns how long an org keeps data here (server value capped by its plan).
+func (m *Manager) Retention(org int64) time.Duration { return m.retention(org) }

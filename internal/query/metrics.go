@@ -323,10 +323,10 @@ func (e *Engine) resolution(org int64, start time.Time, span time.Duration) metr
 		res = metricstore.Res1m
 	}
 	age := time.Since(start)
-	if res == metricstore.Raw && age > e.metrics.Retention(metricstore.Raw) {
+	if res == metricstore.Raw && age > e.metrics.Retention(org, metricstore.Raw) {
 		res = metricstore.Res1m
 	}
-	if res == metricstore.Res1m && age > e.metrics.Retention(metricstore.Res1m) {
+	if res == metricstore.Res1m && age > e.metrics.Retention(org, metricstore.Res1m) {
 		res = metricstore.Res1h
 	}
 	return res

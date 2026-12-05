@@ -214,6 +214,7 @@ type signupRequest struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
 	OrgName  string `json:"org_name"`
+	Terms    bool   `json:"accept_terms"` // required once terms are published
 }
 
 func (a *API) signup(w http.ResponseWriter, r *http.Request) {
@@ -227,6 +228,10 @@ func (a *API) signup(w http.ResponseWriter, r *http.Request) {
 	}
 	if !a.signupIP.Allow(a.clientIP(r)) {
 		writeError(w, http.StatusTooManyRequests, "too many sign-ups from your address: try again later")
+		return
+	}
+	terms, ok := a.requireTerms(w, r, req.Terms)
+	if !ok {
 		return
 	}
 	if strings.TrimSpace(req.OrgName) == "" {
@@ -244,6 +249,7 @@ func (a *API) signup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	a.recordTerms(r, u.ID, terms)
 	if a.Quota != nil {
 		a.Quota.Reload(r.Context()) // the new org gets its plan's limits now
 	}

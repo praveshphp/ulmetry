@@ -78,7 +78,10 @@ type Deps struct {
 	// MinCheckSeconds is the shortest uptime check interval for everyone
 	// (30 in SaaS mode); plans may raise it.
 	MinCheckSeconds int
-	Billing         *billing.Service // Stripe billing (nil or no client = off)
+	// BlockPrivate: uptime checks may not target private addresses (sent to
+	// remote probes too).
+	BlockPrivate bool
+	Billing      *billing.Service // Stripe billing (nil or no client = off)
 	// Status pages on their own names: StatusShared serves /<slug>,
 	// StatusTarget is what customer domains must CNAME to (usually the
 	// same), ServerNames are this server's own names (never a customer's).
@@ -146,6 +149,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	a.registerKeys(mux)
 	a.registerSuper(mux)
 	a.registerBilling(mux)
+	a.registerLaunch(mux)
 	mux.Handle("GET /api/v1/hosts", a.requireSession(a.listHosts))
 	mux.Handle("GET /api/v1/hosts/{id}", a.requireSession(a.getHost))
 	mux.Handle("GET /api/v1/metrics/query_range", a.requireSession(a.queryRange))
@@ -321,6 +325,8 @@ type meResponse struct {
 	EmailOn   bool          `json:"email_on"`
 	Needs2FA  bool          `json:"needs_2fa"` // the org requires 2FA and the user has none
 	IngestURL string        `json:"ingest_url,omitempty"`
+	// TrialOffer is the upgrade offer shown while the org is on a trial.
+	TrialOffer string `json:"trial_offer,omitempty"`
 }
 
 type orgJSON struct {
@@ -366,6 +372,7 @@ func (a *API) writeMe(w http.ResponseWriter, ctx context.Context, sess sqlstore.
 		}{ID: o.ID, Name: o.Name, Slug: o.Slug, Require2FA: o.Require2FA, Suspended: o.Suspended}
 		if !o.TrialEndsAt.IsZero() {
 			resp.Org.TrialEndsAt = o.TrialEndsAt.Unix()
+			resp.TrialOffer, _ = a.store.Setting(ctx, SettingTrialOffer)
 		}
 		resp.Needs2FA = o.Require2FA && !u.TwoFactor
 		if b, err := a.store.GetBilling(ctx, o.ID); err == nil {
@@ -408,11 +415,16 @@ func writeErrorCode(w http.ResponseWriter, status int, code, msg string) {
 // content type also blocks cross-site form posts (CSRF): a browser can't
 // send application/json cross-origin without a CORS preflight.
 func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	return decodeJSONMax(w, r, v, 64<<10)
+}
+
+// decodeJSONMax is decodeJSON with a different size limit.
+func decodeJSONMax(w http.ResponseWriter, r *http.Request, v any, maxBytes int64) bool {
 	if r.Header.Get("Content-Type") != "application/json" {
 		writeError(w, http.StatusUnsupportedMediaType, "send JSON")
 		return false
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBytes))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())

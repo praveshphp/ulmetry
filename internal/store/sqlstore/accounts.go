@@ -199,6 +199,16 @@ func newOrgTx(ctx context.Context, tx *sql.Tx, name string) (Org, error) {
 	if err != nil {
 		return o, err
 	}
+	scrub, err := defaultScrub(ctx, tx)
+	if err != nil {
+		return o, err
+	}
+	if scrub != 0 {
+		o.Scrub = scrub
+		if _, err := tx.ExecContext(ctx, `UPDATE orgs SET scrub = ? WHERE id = ?`, scrub, o.ID); err != nil {
+			return o, err
+		}
+	}
 	var trialDays int
 	err = tx.QueryRowContext(ctx, `SELECT trial_days FROM plans WHERE is_default = 1`).Scan(&trialDays)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {

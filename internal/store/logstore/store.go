@@ -101,8 +101,9 @@ type store struct {
 	readersMu sync.Mutex
 	readers   map[uint32]*os.File
 
-	blockSeq atomic.Uint64
-	lastUsed atomic.Int64 // Unix nanos, for idle closing
+	blockSeq   atomic.Uint64
+	lastUsed   atomic.Int64 // Unix nanos, for idle closing
+	retainedAt time.Time    // last retention pass (only used by the manager's Run goroutine)
 }
 
 func bytesOf(s string) []byte {
@@ -559,7 +560,12 @@ func (s *store) readAt(seg uint32, off int64, n int, buf []byte) ([]byte, error)
 // EnforceRetention deletes segments whose newest entry is older than the
 // retention period, and their index keys.
 func (s *store) EnforceRetention(now time.Time) error {
-	cutoff := now.Add(-s.opts.Retention).UnixNano()
+	return s.enforceRetention(now, s.opts.Retention)
+}
+
+// enforceRetention is EnforceRetention with an org-specific period.
+func (s *store) enforceRetention(now time.Time, retention time.Duration) error {
+	cutoff := now.Add(-retention).UnixNano()
 	s.flushMu.Lock() // don't race a seal writing to the current segment
 	defer s.flushMu.Unlock()
 

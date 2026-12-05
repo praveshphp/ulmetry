@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/praveshphp/ulmetry/internal/scrub"
+	"github.com/praveshphp/ulmetry/internal/store/metricstore"
 	"github.com/praveshphp/ulmetry/internal/store/sqlstore"
 )
 
@@ -83,6 +85,21 @@ func (a *API) getOrgSettings(w http.ResponseWriter, r *http.Request) {
 	if !o.TrialEndsAt.IsZero() {
 		resp["trial_ends_at"] = o.TrialEndsAt
 	}
+	resp["scrub"] = o.Scrub
+	// How long this org's data is kept: server values capped by its plan.
+	day := float64(24 * time.Hour)
+	ret := map[string]float64{}
+	if a.Metrics != nil {
+		ret["metrics_raw_days"] = float64(a.Metrics.Retention(o.ID, metricstore.Raw)) / day
+		ret["metrics_days"] = float64(a.Metrics.Retention(o.ID, metricstore.Res1h)) / day
+	}
+	if a.logs != nil {
+		ret["logs_days"] = float64(a.logs.Retention(o.ID)) / day
+	}
+	if a.Traces != nil {
+		ret["traces_days"] = float64(a.Traces.Retention(o.ID)) / day
+	}
+	resp["retention"] = ret
 	if a.Quota != nil {
 		resp["quota"] = a.Quota.Status(o.ID)
 	}
@@ -92,6 +109,7 @@ func (a *API) getOrgSettings(w http.ResponseWriter, r *http.Request) {
 type orgUpdate struct {
 	Name       *string `json:"name"`
 	Require2FA *bool   `json:"require_2fa"`
+	Scrub      *int    `json:"scrub"` // internal/scrub flags
 }
 
 func (a *API) updateOrg(w http.ResponseWriter, r *http.Request) {
@@ -116,6 +134,19 @@ func (a *API) updateOrg(w http.ResponseWriter, r *http.Request) {
 		if err := a.store.SetRequire2FA(r.Context(), sess.OrgID, *req.Require2FA); err != nil {
 			a.serverError(w, err)
 			return
+		}
+	}
+	if req.Scrub != nil {
+		if *req.Scrub < 0 || *req.Scrub > scrub.All {
+			writeError(w, http.StatusBadRequest, "invalid scrub flags")
+			return
+		}
+		if err := a.store.SetOrgScrub(r.Context(), sess.OrgID, *req.Scrub); err != nil {
+			a.serverError(w, err)
+			return
+		}
+		if a.Quota != nil {
+			a.Quota.Reload(r.Context()) // ingest uses the new choice right away
 		}
 	}
 	a.sessions.Clear()
@@ -317,7 +348,10 @@ func (a *API) showInvite(w http.ResponseWriter, r *http.Request) {
 // acceptInvite joins the org. With an existing account the password
 // proves who is accepting; otherwise the password creates the account.
 func (a *API) acceptInvite(w http.ResponseWriter, r *http.Request) {
-	var req passwordOnly
+	var req struct {
+		Password string `json:"password"`
+		Terms    bool   `json:"accept_terms"` // needed for a new login once terms are published
+	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
@@ -342,6 +376,10 @@ func (a *API) acceptInvite(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case errors.Is(err, sqlstore.ErrNotFound):
+		terms, ok := a.requireTerms(w, r, req.Terms)
+		if !ok {
+			return
+		}
 		// The invitation link was sent to (or given for) this address, so
 		// it counts as verified.
 		u, err = a.store.CreateLogin(r.Context(), sqlstore.NewUser{Email: inv.Email, Password: req.Password, Verified: true})
@@ -349,6 +387,7 @@ func (a *API) acceptInvite(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		a.recordTerms(r, u.ID, terms)
 	default:
 		a.serverError(w, err)
 		return

@@ -65,13 +65,18 @@ func newTestEnv(t *testing.T) *testEnv {
 
 	store.CreateUser(ctx, a.ID, "viewer@example.com", "viewer-password", "viewer")
 
-	m := metricstore.New(filepath.Join(dir, "data"), metricstore.Options{}, log)
+	// Plan limits and retention caps, wired like internal/server does.
+	qs := quota.New(store, log)
+	qs.Load(ctx)
+	m := metricstore.New(filepath.Join(dir, "data"), metricstore.Options{OrgRetention: qs.MetricRetention}, log)
 	t.Cleanup(func() { m.Close() })
 	reg := hosts.NewRegistry(store, log)
 	lm := logstore.NewManager(filepath.Join(dir, "data"), logstore.Options{}, log)
+	lm.RetentionFor = qs.LogRetention
 	t.Cleanup(func() { lm.Close() })
 	q := query.NewEngine(m, log)
 	tm := tracestore.NewManager(filepath.Join(dir, "data"), tracestore.Options{}, log)
+	tm.RetentionFor = qs.TraceRetention
 	t.Cleanup(func() { tm.Close() })
 	box, _ := secrets.New(make([]byte, 32))
 	prober := uptime.NewProber(false)
@@ -82,8 +87,6 @@ func newTestEnv(t *testing.T) *testEnv {
 		Dir: filepath.Join(dir, "backups"), Keep: 3, Log: log}
 	keys := auth.NewKeyCache(store, log)
 	keys.Reload(ctx)
-	qs := quota.New(store, log)
-	qs.Load(ctx)
 	mails := &[]sentMail{}
 	var mailMu sync.Mutex
 	api := New(Deps{Store: store, Sessions: auth.NewSessionCache(store, time.Minute), Keys: keys, Quota: qs, Hosts: reg, Query: q, Logs: lm,

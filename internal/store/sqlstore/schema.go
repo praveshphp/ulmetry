@@ -262,4 +262,40 @@ CREATE TABLE billing_events (
     received_at INTEGER NOT NULL
 ) WITHOUT ROWID;
 `,
+	// 8: milestone 9 — plan-based retention, log scrubbing, trial reminders,
+	// terms acceptance, remote probe regions, legal documents.
+	`
+ALTER TABLE plans ADD COLUMN metric_days INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE plans ADD COLUMN log_days INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE plans ADD COLUMN trace_days INTEGER NOT NULL DEFAULT 0;
+
+-- Bit flags of what is scrubbed from logs and spans at ingest (see internal/scrub).
+ALTER TABLE orgs ADD COLUMN scrub INTEGER NOT NULL DEFAULT 0;
+-- Trial reminder emails: the trial end they were sent for and the smallest
+-- "days before" already sent, so a reminder goes out once per threshold.
+ALTER TABLE orgs ADD COLUMN trial_reminded_for INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE orgs ADD COLUMN trial_reminded_days INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE users ADD COLUMN terms_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN terms_accepted_at INTEGER NOT NULL DEFAULT 0;
+
+-- Uptime probes in other regions. The token is stored as a SHA-256 hash.
+CREATE TABLE probes (
+    id         INTEGER PRIMARY KEY,
+    name       TEXT    NOT NULL UNIQUE,
+    token_hash BLOB    NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL,
+    last_seen  INTEGER NOT NULL DEFAULT 0,
+    version    TEXT    NOT NULL DEFAULT ''
+);
+
+-- Privacy policy, terms and DPA: every published version is kept.
+CREATE TABLE legal_docs (
+    kind         TEXT    NOT NULL CHECK (kind IN ('privacy', 'terms', 'dpa')),
+    version      INTEGER NOT NULL,
+    body         TEXT    NOT NULL,
+    published_at INTEGER NOT NULL,
+    PRIMARY KEY (kind, version)
+) WITHOUT ROWID;
+`,
 }

@@ -69,18 +69,26 @@ func (r Resolution) dirName() string {
 	return "tsdb-" + r.String()
 }
 
-func (m *Manager) retention(r Resolution) time.Duration {
+// retention is how long an org keeps data at a resolution: the server
+// value, capped by the org's plan.
+func (m *Manager) retention(org int64, r Resolution) time.Duration {
+	d := m.opts.Retention
 	switch r {
 	case Res1m:
-		return m.opts.Retention1m
+		d = m.opts.Retention1m
 	case Res1h:
-		return m.opts.Retention1h
+		d = m.opts.Retention1h
 	}
-	return m.opts.Retention
+	if m.opts.OrgRetention != nil {
+		if c := m.opts.OrgRetention(org); c > 0 && c < d {
+			d = c
+		}
+	}
+	return d
 }
 
-// Retention returns how long data is kept at a resolution.
-func (m *Manager) Retention(r Resolution) time.Duration { return m.retention(r) }
+// Retention returns how long an org keeps data at a resolution.
+func (m *Manager) Retention(org int64, r Resolution) time.Duration { return m.retention(org, r) }
 
 // rollupLag: raw data younger than this is not rolled up yet, because
 // agents may still deliver late samples (the raw TSDB accepts samples up
@@ -207,7 +215,7 @@ func (m *Manager) rollupRange(ctx context.Context, org int64, src, dst Resolutio
 		*wm = floor(first, dst.Step())
 	}
 	// Nothing older than the destination's retention is worth writing.
-	if oldest := floor(time.Now().Add(-m.retention(dst)).UnixMilli(), dst.Step()); *wm < oldest {
+	if oldest := floor(time.Now().Add(-m.retention(org, dst)).UnixMilli(), dst.Step()); *wm < oldest {
 		*wm = oldest
 	}
 	for *wm < target {

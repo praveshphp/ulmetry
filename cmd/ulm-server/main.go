@@ -8,6 +8,7 @@
 //	ulm-server user create -data ./data -org 1 -email a@b.c
 //	ulm-server backup -data ./data -out ./backups           # server stopped
 //	ulm-server restore -in backup.tar.zst -data ./data-new
+//	ULM_PROBE_TOKEN=ulmp_… ulm-server probe -server https://app.example.com   # another region
 package main
 
 import (
@@ -28,6 +29,7 @@ import (
 	"github.com/praveshphp/ulmetry/internal/alert"
 	"github.com/praveshphp/ulmetry/internal/server"
 	"github.com/praveshphp/ulmetry/internal/store/sqlstore"
+	"github.com/praveshphp/ulmetry/internal/uptime"
 	"github.com/praveshphp/ulmetry/internal/version"
 )
 
@@ -41,6 +43,7 @@ Commands:
   user create   add a user to an org (or an existing user; -super-admin to promote)
   backup        back up a stopped server's data folder (a running server: use -backup-dir)
   restore       restore a backup into a new data folder
+  probe         run an uptime probe in another region for a main server
   version       print the version
 
 Run "ulm-server <command> -h" for a command's flags.
@@ -69,6 +72,8 @@ func main() {
 		err = cmdBackup(args)
 	case "restore":
 		err = cmdRestore(args)
+	case "probe":
+		err = cmdProbe(args)
 	case "version", "-version", "--version":
 		fmt.Println("ulm-server", version.Version)
 	case "-h", "--help", "help":
@@ -135,6 +140,7 @@ func cmdServe(args []string) error {
 	ingestDomain := fs.String("ingest-domain", os.Getenv("ULM_INGEST_DOMAIN"), "data intake name, e.g. ingest.example.com; only agents, OTLP and the installer are served there (env ULM_INGEST_DOMAIN)")
 	trustProxy := fs.Bool("trust-proxy", os.Getenv("ULM_TRUST_PROXY") == "1", "behind a reverse proxy: take client IPs (for login rate limits) from X-Forwarded-For (env ULM_TRUST_PROXY=1)")
 	statusDomain := fs.String("status-domain", os.Getenv("ULM_STATUS_DOMAIN"), "shared name for public status pages, e.g. status.example.com (/<org>); customers point their own status domain here with a CNAME (env ULM_STATUS_DOMAIN)")
+	region := fs.String("region", env("ULM_REGION", "main"), "name of this server's own uptime probe region, shown next to other probes' regions (env ULM_REGION)")
 	debug := fs.Bool("debug", false, "debug logging")
 	fs.Parse(args)
 	switch *signup {
@@ -167,7 +173,7 @@ func cmdServe(args []string) error {
 		BackupDir: *backupDir, BackupEvery: *backupEvery, BackupKeep: *backupKeep,
 		TLS:    server.TLSOptions{Domains: splitList(*tlsDomains), Email: *tlsEmail, CertFile: *tlsCert, KeyFile: *tlsKey, HTTPListen: *httpListen},
 		Signup: *signup, SaaS: *saas, AppDomain: *appDomain, IngestDomain: *ingestDomain, TrustProxy: *trustProxy,
-		StatusDomain: *statusDomain,
+		StatusDomain: *statusDomain, Region: *region,
 		// Billing keys are secrets: environment only, never flags (flags show in ps).
 		StripeKey: os.Getenv("ULM_STRIPE_SECRET_KEY"), StripeWebhookSecret: os.Getenv("ULM_STRIPE_WEBHOOK_SECRET"), StripeAPI: os.Getenv("ULM_STRIPE_API"),
 	})
@@ -349,4 +355,27 @@ func splitList(s string) []string {
 		}
 	}
 	return out
+}
+
+// cmdProbe runs an uptime probe for a main server: it fetches the checks,
+// runs them from this machine and reports back, so checks are confirmed
+// from more than one region.
+func cmdProbe(args []string) error {
+	fs := flag.NewFlagSet("probe", flag.ExitOnError)
+	serverURL := fs.String("server", os.Getenv("ULM_SERVER"), "main server URL, e.g. https://app.example.com (env ULM_SERVER)")
+	debug := fs.Bool("debug", false, "debug logging")
+	fs.Parse(args)
+	// The token is a secret: environment only (flags show up in ps).
+	token := os.Getenv("ULM_PROBE_TOKEN")
+	if token == "" {
+		return errors.New("set ULM_PROBE_TOKEN to the token from Admin → Probes")
+	}
+	level := slog.LevelInfo
+	if *debug {
+		level = slog.LevelDebug
+	}
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return uptime.RunRemote(ctx, uptime.RemoteConfig{Server: *serverURL, Token: token, Log: log})
 }

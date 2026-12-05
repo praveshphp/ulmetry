@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/praveshphp/ulmetry/internal/scrub"
 	"github.com/praveshphp/ulmetry/internal/store/logstore"
 	"github.com/praveshphp/ulmetry/internal/store/metricstore"
 	"github.com/praveshphp/ulmetry/internal/store/sqlstore"
@@ -138,12 +139,22 @@ func seedSaaSPlans(ctx context.Context, cfg Config, store *sqlstore.Store) error
 	if !cfg.SaaS {
 		return nil
 	}
+	// New orgs scrub emails and tokens from their logs unless the
+	// super-admin chose otherwise ("0" = nothing).
+	if v, err := store.Setting(ctx, sqlstore.SettingDefaultScrub); err != nil {
+		return err
+	} else if v == "" {
+		if err := store.SetSetting(ctx, sqlstore.SettingDefaultScrub, strconv.Itoa(scrub.SaaSDefault)); err != nil {
+			return err
+		}
+	}
 	plans, err := store.ListPlans(ctx)
 	if err != nil || len(plans) > 0 {
 		return err
 	}
 	free := sqlstore.Plan{Name: "Free", Default: true, MaxHosts: 1, SamplesPerSec: 100,
-		LogBytesPerDay: 100_000_000, SpansPerDay: 100_000, MaxChecks: 5, MinCheckSeconds: 60}
+		LogBytesPerDay: 100_000_000, SpansPerDay: 100_000, MaxChecks: 5, MinCheckSeconds: 60,
+		MetricDays: 7, LogDays: 1, TraceDays: 1}
 	paid := sqlstore.Plan{Name: "Paid", Currency: "usd",
 		PriceMonthly: 1900, PricePerHost: 500, IncludedHosts: 3,
 		PricePerLogGB: 50, IncludedLogGB: 10, PricePerMillionSpans: 20, IncludedMillionSpans: 5}

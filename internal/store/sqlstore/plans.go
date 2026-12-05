@@ -33,6 +33,12 @@ type Plan struct {
 	IncludedLogGB        int    `json:"included_log_gb"`         //
 	PricePerMillionSpans int64  `json:"price_per_million_spans"` // per million spans per month, above IncludedMillionSpans
 	IncludedMillionSpans int    `json:"included_million_spans"`  //
+
+	// Retention in days (0 = the server maximum, set by its -retention flags).
+	// MetricDays caps raw data and rollups alike.
+	MetricDays int `json:"metric_days"`
+	LogDays    int `json:"log_days"`
+	TraceDays  int `json:"trace_days"`
 	// StripePrices records the Stripe prices made for this plan (JSON, see
 	// internal/billing); not shown in the API.
 	StripePrices string `json:"-"`
@@ -70,6 +76,9 @@ func (p *Plan) Validate() error {
 		p.IncludedHosts < 0 || p.IncludedLogGB < 0 || p.IncludedMillionSpans < 0 {
 		return errors.New("prices and included amounts can't be negative")
 	}
+	if p.MetricDays < 0 || p.LogDays < 0 || p.TraceDays < 0 || p.MetricDays > 3650 || p.LogDays > 3650 || p.TraceDays > 3650 {
+		return errors.New("retention must be 0–3650 days (0 means the server maximum)")
+	}
 	if p.StripePrices == "" {
 		p.StripePrices = "{}"
 	}
@@ -84,7 +93,8 @@ var planCols = []struct{ name, zero string }{
 	{"spans_per_day", "0"}, {"max_checks", "0"}, {"min_check_seconds", "0"}, {"trial_days", "0"}, {"is_default", "0"},
 	{"currency", "'usd'"}, {"price_monthly", "0"}, {"price_per_host", "0"}, {"included_hosts", "0"},
 	{"price_per_log_gb", "0"}, {"included_log_gb", "0"}, {"price_per_million_spans", "0"},
-	{"included_million_spans", "0"}, {"stripe_prices", "'{}'"},
+	{"included_million_spans", "0"}, {"metric_days", "0"}, {"log_days", "0"}, {"trace_days", "0"},
+	{"stripe_prices", "'{}'"},
 }
 
 // planSelect returns the columns as "p.x, p.y, …" (coalesce: with fallbacks).
@@ -104,7 +114,7 @@ func planSelect(coalesce bool) string {
 func planDest(p *Plan) []any {
 	return []any{&p.ID, &p.Name, &p.MaxHosts, &p.SamplesPerSec, &p.LogBytesPerDay, &p.SpansPerDay, &p.MaxChecks,
 		&p.MinCheckSeconds, &p.TrialDays, &p.Default, &p.Currency, &p.PriceMonthly, &p.PricePerHost, &p.IncludedHosts,
-		&p.PricePerLogGB, &p.IncludedLogGB, &p.PricePerMillionSpans, &p.IncludedMillionSpans, &p.StripePrices}
+		&p.PricePerLogGB, &p.IncludedLogGB, &p.PricePerMillionSpans, &p.IncludedMillionSpans, &p.MetricDays, &p.LogDays, &p.TraceDays, &p.StripePrices}
 }
 
 func scanPlan(sc interface{ Scan(...any) error }, extra ...any) (Plan, error) {
@@ -228,12 +238,13 @@ type OrgLimit struct {
 	Plan        Plan // zero Plan (no limits) when the org has none and there is no default
 	TrialEndsAt time.Time
 	Suspended   bool
+	Scrub       int // what to scrub from logs and spans at ingest (internal/scrub flags)
 }
 
 // OrgLimits returns every org's effective plan (its own, else the default).
 func (s *Store) OrgLimits(ctx context.Context) ([]OrgLimit, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT o.id, o.trial_ends_at, o.suspended_at > 0, `+planSelect(true)+`
+		SELECT o.id, o.trial_ends_at, o.suspended_at > 0, o.scrub, `+planSelect(true)+`
 		FROM orgs o
 		LEFT JOIN plans p ON p.id = CASE WHEN o.plan_id != 0 THEN o.plan_id ELSE (SELECT id FROM plans WHERE is_default = 1) END`)
 	if err != nil {
@@ -244,7 +255,7 @@ func (s *Store) OrgLimits(ctx context.Context) ([]OrgLimit, error) {
 	for rows.Next() {
 		var l OrgLimit
 		var trial int64
-		if err := rows.Scan(append([]any{&l.OrgID, &trial, &l.Suspended}, planDest(&l.Plan)...)...); err != nil {
+		if err := rows.Scan(append([]any{&l.OrgID, &trial, &l.Suspended, &l.Scrub}, planDest(&l.Plan)...)...); err != nil {
 			return nil, err
 		}
 		l.TrialEndsAt = timeOrZero(trial)
