@@ -312,6 +312,7 @@ type meResponse struct {
 		Require2FA  bool   `json:"require_2fa"`
 		Suspended   string `json:"suspended,omitempty"` // reason
 		TrialEndsAt int64  `json:"trial_ends_at,omitempty"`
+		Billing     string `json:"billing_status,omitempty"` // "past_due" after a failed payment
 	} `json:"org"`
 	Orgs      []orgJSON     `json:"orgs"`
 	Quota     *quota.Status `json:"quota,omitempty"`
@@ -361,11 +362,15 @@ func (a *API) writeMe(w http.ResponseWriter, ctx context.Context, sess sqlstore.
 			Require2FA  bool   `json:"require_2fa"`
 			Suspended   string `json:"suspended,omitempty"`
 			TrialEndsAt int64  `json:"trial_ends_at,omitempty"`
+			Billing     string `json:"billing_status,omitempty"`
 		}{ID: o.ID, Name: o.Name, Slug: o.Slug, Require2FA: o.Require2FA, Suspended: o.Suspended}
 		if !o.TrialEndsAt.IsZero() {
 			resp.Org.TrialEndsAt = o.TrialEndsAt.Unix()
 		}
 		resp.Needs2FA = o.Require2FA && !u.TwoFactor
+		if b, err := a.store.GetBilling(ctx, o.ID); err == nil {
+			resp.Org.Billing = b.Status
+		}
 		if a.Quota != nil {
 			st := a.Quota.Status(o.ID)
 			resp.Quota = &st

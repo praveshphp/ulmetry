@@ -28,6 +28,7 @@ To keep the key out of the database, put it in wp-config.php instead:
 
     define('ULMETRY_URL', 'https://ingest.example.com');
     define('ULMETRY_KEY', 'ulm_…');
+    define('ULMETRY_SERVICE', 'my-shop');   // optional: the name shown in APM (default: the site's host name)
 
 == Changelog ==
 

@@ -163,6 +163,8 @@ See [docs/install.md](docs/install.md). In short:
 | `make run-server` / `make run-agent` | Dev server / agent in WSL |
 | `make web` | Build the dashboard |
 | `make tracegen KEY=ulm_...` | Send demo OpenTelemetry traces to a local server |
+| `make stripefake` | A local stand-in for Stripe, to try billing without an account |
+| `make wp-test KEY=ulm_... SERVER=http://127.0.0.1:8080` | Check the WordPress plugin's core against a running server (PHP with curl) |
 | `make proto` | Regenerate Protobuf code (needs `protoc`, `protoc-gen-go`, `protoc-gen-go-vtproto`) |
 | `make release` | Linux amd64 + arm64: servers with the agents built in (for `install.sh`), agents, and tarballs in `dist/` |
 | `go run ./bench/loadgen ...` | Load tests behind [docs/BENCHMARKS.md](docs/BENCHMARKS.md) |

@@ -104,7 +104,7 @@ The server log says `billing mode="stripe (test mode)"` (or `live`).
 - Saving a paid plan creates its Stripe product and prices (and three usage meters, once). Changing an amount creates new prices and archives the old ones; existing subscriptions keep their old price until they subscribe again.
 - **Choose a plan** sends the owner to Stripe Checkout; when Stripe confirms (webhook), the organisation moves to that plan and any trial ends.
 - Every day after midnight UTC the server reports each subscribed organisation's usage to Stripe: hosts active in the last 24 hours, MiB of logs and thousands of spans of the previous day (each day once; missed days are caught up for 3 days). Stripe totals the month and invoices it.
-- **A failed payment** shows a warning to the organisation. If it is still unpaid after 7 days, the organisation is suspended ("payment failed"); a successful payment lifts that suspension (never one made by an administrator). Cancelling moves the organisation back to the default plan.
+- **A failed payment** shows a warning on every page of the organisation's dashboard. If it is still unpaid after 7 days, the organisation is suspended ("payment failed"); a successful payment lifts that suspension (never one made by an administrator). Cancelling moves the organisation back to the default plan.
 - **Settings → Billing** shows an estimate of this month's bill from usage so far. Stripe's invoice is the final amount.
 
 **Trying it without a Stripe account:** `make stripefake` runs a local stand-in for Stripe (fake Checkout page with a Pay button, fake portal that can fail a payment or cancel). Start the server with `ULM_STRIPE_API=http://127.0.0.1:12111 ULM_STRIPE_SECRET_KEY=sk_test_fake ULM_STRIPE_WEBHOOK_SECRET=whsec_dev`.

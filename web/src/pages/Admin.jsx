@@ -223,7 +223,7 @@ function PlanEditor({ plan, onSave, onCancel }) {
         {field('spans_per_day', 'Trace spans per day')}
         {field('max_checks', 'Uptime checks')}
         {field('min_check_seconds', 'Shortest check interval (s)')}
-        {field('trial_days', 'Trial days', 'new orgs on this plan; data stops when it ends')}
+        {field('trial_days', 'Trial days', 'used for new organisations when this is the default plan; data stops when it ends')}
       </div>
       <h3>Prices <span class="muted small">(all 0 = a free plan; with a price, owners can buy it under Settings → Billing)</span></h3>
       <div class="form-grid">

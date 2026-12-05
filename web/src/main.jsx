@@ -167,6 +167,7 @@ function Notices({ me }) {
   } else {
     if (me.org.suspended) out.push(['critical', <>This organisation is suspended ({me.org.suspended}). Data is not accepted and settings are read-only.</>]);
     else if (q?.blocked) out.push(['critical', q.blocked]);
+    if (me.org.billing_status === 'past_due') out.push(['critical', <>A payment failed. {me.user.role === 'owner' ? <>Update the card under <Link href="/settings/billing">Settings → Billing</Link></> : 'Ask an owner to update the card'} within 7 days, or data stops being accepted.</>]);
     if (me.needs_2fa) out.push(['warning', <>{me.org.name} requires two-factor login. Set it up below to open the dashboard.</>]);
     if (me.org.trial_ends_at && !q?.blocked) {
       const days = Math.ceil((me.org.trial_ends_at * 1000 - Date.now()) / 86400000);
