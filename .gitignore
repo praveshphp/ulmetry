@@ -1,31 +1,63 @@
+# ==============================
 # Build output
+# ==============================
 /bin/
 /dist/
 
+# Binaries for programs and plugins
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# ==============================
 # Local runtime data (dev server data dir, agent state)
+# ==============================
 /data/
 /data-*/
 *.db
 *.db-wal
 *.db-shm
 
+# ==============================
 # Web
+# ==============================
 /web/node_modules/
 /web/dist/*
 !/web/dist/.gitkeep
 
+# ==============================
 # Local config with secrets
+# ==============================
 /deploy/dev/*.local.yaml
 .env
 
+# ==============================
+# Go test / profiling / coverage artefacts
+# ==============================
+# Test binary, built with `go test -c`
+*.test
+*.out
+*.prof
+coverage.html
+coverage.txt
+coverage.xml
+*.coverprofile
+profile.cov
+
+# Dependency directories (uncomment to ignore)
+# vendor/
+
+# Go workspace file
+go.work
+go.work.sum
+
+# ==============================
 # Editors / OS
+# ==============================
 .idea/
 .vscode/
 *.swp
 Thumbs.db
 .DS_Store
-
-# Go test/profiling artefacts
-*.test
-*.out
-*.prof

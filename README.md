@@ -26,7 +26,7 @@ Open http://localhost:8080 and sign in. The host appears within about 10 seconds
 
 The run script finds the server automatically: `127.0.0.1:8080` with WSL mirrored networking, or the Windows host's gateway IP with NAT networking. If it can't connect, allow inbound port 8080 in Windows Firewall or set `ULM_SERVER`.
 
-For hot-reload dashboard work, run `cd web && npm run dev`. That serves on :5173 and proxies `/api` to :8080.
+For hot-reload dashboard work, run `cd web; npm run dev` (PowerShell 5.1 has no `&&`). That serves on :5173 and proxies `/api` to :8080.
 
 ### Logs
 
