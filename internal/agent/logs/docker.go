@@ -4,34 +4,30 @@ import (
 	"bufio"
 	"context"
 	"encoding/binary"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
-	"net/http"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/praveshphp/ulmetry/internal/agent/dockerapi"
 	pb "github.com/praveshphp/ulmetry/proto/ulmetry/v1"
 )
 
 // Docker follows the logs of running containers through the Docker Engine
-// API on its Unix socket. It is a deliberately small client: the official
-// SDK would add megabytes to the agent.
+// API (see internal/agent/dockerapi).
 //
 // Every 10 s it lists running containers and starts one follower goroutine
 // per new container. Followers push entries into a buffered channel that
 // the collector drains every second; if it is full, entries are dropped
 // (counted) rather than blocking the container's log stream.
 type Docker struct {
-	socket string
 	pos    *Positions
 	log    *slog.Logger
-	client *http.Client
+	client *dockerapi.Client
 
 	out     chan *pb.LogEntry
 	Dropped atomic.Int64
@@ -41,30 +37,14 @@ type Docker struct {
 	startedAt time.Time
 }
 
-// NewDocker creates a Docker log source for the socket at path.
-func NewDocker(socket string, pos *Positions, log *slog.Logger) *Docker {
-	tr := &http.Transport{
-		// Every request goes to the Unix socket, whatever the URL host.
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", socket)
-		},
-		MaxIdleConns: 2,
-	}
+// NewDocker creates a Docker log source using client.
+func NewDocker(client *dockerapi.Client, pos *Positions, log *slog.Logger) *Docker {
 	return &Docker{
-		socket: socket, pos: pos, log: log,
-		client:    &http.Client{Transport: tr}, // no timeout: log streams are long-lived
+		pos: pos, log: log, client: client,
 		out:       make(chan *pb.LogEntry, 10000),
 		active:    map[string]bool{},
 		startedAt: time.Now(),
 	}
-}
-
-type containerSummary struct {
-	ID     string            `json:"Id"`
-	Names  []string          `json:"Names"`
-	Labels map[string]string `json:"Labels"`
-	State  string            `json:"State"`
 }
 
 // Run discovers containers every 10 s until ctx is cancelled.
@@ -83,32 +63,10 @@ func (d *Docker) Run(ctx context.Context) {
 	}
 }
 
-func (d *Docker) get(ctx context.Context, path string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker"+path, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := d.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		resp.Body.Close()
-		return nil, fmt.Errorf("docker %s: %s", path, resp.Status)
-	}
-	return resp, nil
-}
-
 func (d *Docker) discover(ctx context.Context) error {
 	listCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	resp, err := d.get(listCtx, "/containers/json")
-	if err != nil {
-		return err
-	}
-	var list []containerSummary
-	err = json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&list)
-	resp.Body.Close()
+	list, err := d.client.List(listCtx, false)
 	if err != nil {
 		return err
 	}
@@ -128,7 +86,7 @@ func (d *Docker) discover(ctx context.Context) error {
 
 // follow streams one container's logs until the stream ends (container
 // stopped) or ctx is cancelled.
-func (d *Docker) follow(ctx context.Context, c containerSummary) {
+func (d *Docker) follow(ctx context.Context, c dockerapi.Summary) {
 	defer func() {
 		d.mu.Lock()
 		delete(d.active, c.ID)
@@ -157,7 +115,7 @@ func (d *Docker) follow(ctx context.Context, c containerSummary) {
 	if since > 0 {
 		q += "&since=" + strconv.FormatInt(since/1e9, 10) + "." + fmt.Sprintf("%09d", since%1e9)
 	}
-	resp, err := d.get(ctx, "/containers/"+c.ID+"/logs?"+q)
+	resp, err := d.client.Get(ctx, "/containers/"+c.ID+"/logs?"+q)
 	if err != nil {
 		d.log.Debug("docker logs", "container", name, "err", err)
 		return
@@ -189,17 +147,7 @@ func (d *Docker) follow(ctx context.Context, c containerSummary) {
 }
 
 func (d *Docker) isTTY(ctx context.Context, id string) (bool, error) {
-	resp, err := d.get(ctx, "/containers/"+id+"/json")
-	if err != nil {
-		return false, err
-	}
-	defer resp.Body.Close()
-	var info struct {
-		Config struct {
-			Tty bool `json:"Tty"`
-		} `json:"Config"`
-	}
-	err = json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&info)
+	info, err := d.client.Inspect(ctx, id)
 	return info.Config.Tty, err
 }
 

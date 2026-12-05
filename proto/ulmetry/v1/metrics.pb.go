@@ -363,6 +363,224 @@ func (x *Process) GetCmdline() string {
 	return ""
 }
 
+// One container's snapshot (the numeric values are also sent as samples).
+type Container struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"` // short (12-char) ID
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Image         string                 `protobuf:"bytes,3,opt,name=image,proto3" json:"image,omitempty"`
+	Service       string                 `protobuf:"bytes,4,opt,name=service,proto3" json:"service,omitempty"` // compose service, or the name
+	State         string                 `protobuf:"bytes,5,opt,name=state,proto3" json:"state,omitempty"`     // running, exited, restarting, paused, created, dead
+	Health        string                 `protobuf:"bytes,6,opt,name=health,proto3" json:"health,omitempty"`   // healthy, unhealthy, starting, or "" (no health check)
+	StartedAtUnix int64                  `protobuf:"varint,7,opt,name=started_at_unix,json=startedAtUnix,proto3" json:"started_at_unix,omitempty"`
+	RestartCount  uint32                 `protobuf:"varint,8,opt,name=restart_count,json=restartCount,proto3" json:"restart_count,omitempty"`
+	CpuPercent    float64                `protobuf:"fixed64,9,opt,name=cpu_percent,json=cpuPercent,proto3" json:"cpu_percent,omitempty"` // of one core, like `docker stats`
+	MemBytes      uint64                 `protobuf:"varint,10,opt,name=mem_bytes,json=memBytes,proto3" json:"mem_bytes,omitempty"`
+	MemLimitBytes uint64                 `protobuf:"varint,11,opt,name=mem_limit_bytes,json=memLimitBytes,proto3" json:"mem_limit_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Container) Reset() {
+	*x = Container{}
+	mi := &file_ulmetry_v1_metrics_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Container) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Container) ProtoMessage() {}
+
+func (x *Container) ProtoReflect() protoreflect.Message {
+	mi := &file_ulmetry_v1_metrics_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Container.ProtoReflect.Descriptor instead.
+func (*Container) Descriptor() ([]byte, []int) {
+	return file_ulmetry_v1_metrics_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *Container) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Container) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Container) GetImage() string {
+	if x != nil {
+		return x.Image
+	}
+	return ""
+}
+
+func (x *Container) GetService() string {
+	if x != nil {
+		return x.Service
+	}
+	return ""
+}
+
+func (x *Container) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *Container) GetHealth() string {
+	if x != nil {
+		return x.Health
+	}
+	return ""
+}
+
+func (x *Container) GetStartedAtUnix() int64 {
+	if x != nil {
+		return x.StartedAtUnix
+	}
+	return 0
+}
+
+func (x *Container) GetRestartCount() uint32 {
+	if x != nil {
+		return x.RestartCount
+	}
+	return 0
+}
+
+func (x *Container) GetCpuPercent() float64 {
+	if x != nil {
+		return x.CpuPercent
+	}
+	return 0
+}
+
+func (x *Container) GetMemBytes() uint64 {
+	if x != nil {
+		return x.MemBytes
+	}
+	return 0
+}
+
+func (x *Container) GetMemLimitBytes() uint64 {
+	if x != nil {
+		return x.MemLimitBytes
+	}
+	return 0
+}
+
+// Latest result of a check run by the agent on its own host.
+type LocalCheckResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Kind          string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"` // tcp, http
+	Target        string                 `protobuf:"bytes,3,opt,name=target,proto3" json:"target,omitempty"`
+	Ok            bool                   `protobuf:"varint,4,opt,name=ok,proto3" json:"ok,omitempty"`
+	DurationMs    float64                `protobuf:"fixed64,5,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"`
+	Error         string                 `protobuf:"bytes,6,opt,name=error,proto3" json:"error,omitempty"`
+	AtUnixMs      int64                  `protobuf:"varint,7,opt,name=at_unix_ms,json=atUnixMs,proto3" json:"at_unix_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LocalCheckResult) Reset() {
+	*x = LocalCheckResult{}
+	mi := &file_ulmetry_v1_metrics_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LocalCheckResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LocalCheckResult) ProtoMessage() {}
+
+func (x *LocalCheckResult) ProtoReflect() protoreflect.Message {
+	mi := &file_ulmetry_v1_metrics_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LocalCheckResult.ProtoReflect.Descriptor instead.
+func (*LocalCheckResult) Descriptor() ([]byte, []int) {
+	return file_ulmetry_v1_metrics_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *LocalCheckResult) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *LocalCheckResult) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *LocalCheckResult) GetTarget() string {
+	if x != nil {
+		return x.Target
+	}
+	return ""
+}
+
+func (x *LocalCheckResult) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
+func (x *LocalCheckResult) GetDurationMs() float64 {
+	if x != nil {
+		return x.DurationMs
+	}
+	return 0
+}
+
+func (x *LocalCheckResult) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+func (x *LocalCheckResult) GetAtUnixMs() int64 {
+	if x != nil {
+		return x.AtUnixMs
+	}
+	return 0
+}
+
 type MetricBatch struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Host  *HostInfo              `protobuf:"bytes,1,opt,name=host,proto3" json:"host,omitempty"`
@@ -376,13 +594,20 @@ type MetricBatch struct {
 	Seq uint64 `protobuf:"varint,5,opt,name=seq,proto3" json:"seq,omitempty"`
 	// Agent's own collection interval, so the server knows when a host is late.
 	IntervalSeconds uint32 `protobuf:"varint,6,opt,name=interval_seconds,json=intervalSeconds,proto3" json:"interval_seconds,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Container snapshot; empty when Docker isn't available.
+	Containers []*Container `protobuf:"bytes,7,rep,name=containers,proto3" json:"containers,omitempty"`
+	// Local check results produced since the previous batch.
+	Checks []*LocalCheckResult `protobuf:"bytes,8,rep,name=checks,proto3" json:"checks,omitempty"`
+	// True when the agent has Docker enabled (an empty list then means
+	// "no containers", not "unknown").
+	Docker        bool `protobuf:"varint,9,opt,name=docker,proto3" json:"docker,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *MetricBatch) Reset() {
 	*x = MetricBatch{}
-	mi := &file_ulmetry_v1_metrics_proto_msgTypes[4]
+	mi := &file_ulmetry_v1_metrics_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -394,7 +619,7 @@ func (x *MetricBatch) String() string {
 func (*MetricBatch) ProtoMessage() {}
 
 func (x *MetricBatch) ProtoReflect() protoreflect.Message {
-	mi := &file_ulmetry_v1_metrics_proto_msgTypes[4]
+	mi := &file_ulmetry_v1_metrics_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -407,7 +632,7 @@ func (x *MetricBatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetricBatch.ProtoReflect.Descriptor instead.
 func (*MetricBatch) Descriptor() ([]byte, []int) {
-	return file_ulmetry_v1_metrics_proto_rawDescGZIP(), []int{4}
+	return file_ulmetry_v1_metrics_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *MetricBatch) GetHost() *HostInfo {
@@ -452,6 +677,27 @@ func (x *MetricBatch) GetIntervalSeconds() uint32 {
 	return 0
 }
 
+func (x *MetricBatch) GetContainers() []*Container {
+	if x != nil {
+		return x.Containers
+	}
+	return nil
+}
+
+func (x *MetricBatch) GetChecks() []*LocalCheckResult {
+	if x != nil {
+		return x.Checks
+	}
+	return nil
+}
+
+func (x *MetricBatch) GetDocker() bool {
+	if x != nil {
+		return x.Docker
+	}
+	return false
+}
+
 type IngestResponse struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	ServerTimeMs    int64                  `protobuf:"varint,1,opt,name=server_time_ms,json=serverTimeMs,proto3" json:"server_time_ms,omitempty"`
@@ -462,7 +708,7 @@ type IngestResponse struct {
 
 func (x *IngestResponse) Reset() {
 	*x = IngestResponse{}
-	mi := &file_ulmetry_v1_metrics_proto_msgTypes[5]
+	mi := &file_ulmetry_v1_metrics_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -474,7 +720,7 @@ func (x *IngestResponse) String() string {
 func (*IngestResponse) ProtoMessage() {}
 
 func (x *IngestResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ulmetry_v1_metrics_proto_msgTypes[5]
+	mi := &file_ulmetry_v1_metrics_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -487,7 +733,7 @@ func (x *IngestResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IngestResponse.ProtoReflect.Descriptor instead.
 func (*IngestResponse) Descriptor() ([]byte, []int) {
-	return file_ulmetry_v1_metrics_proto_rawDescGZIP(), []int{5}
+	return file_ulmetry_v1_metrics_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *IngestResponse) GetServerTimeMs() int64 {
@@ -539,14 +785,43 @@ const file_ulmetry_v1_metrics_proto_rawDesc = "" +
 	"\vmem_percent\x18\a \x01(\x01R\n" +
 	"memPercent\x12\x18\n" +
 	"\athreads\x18\b \x01(\rR\athreads\x12\x18\n" +
-	"\acmdline\x18\t \x01(\tR\acmdline\"\xf8\x01\n" +
+	"\acmdline\x18\t \x01(\tR\acmdline\"\xc0\x02\n" +
+	"\tContainer\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
+	"\x05image\x18\x03 \x01(\tR\x05image\x12\x18\n" +
+	"\aservice\x18\x04 \x01(\tR\aservice\x12\x14\n" +
+	"\x05state\x18\x05 \x01(\tR\x05state\x12\x16\n" +
+	"\x06health\x18\x06 \x01(\tR\x06health\x12&\n" +
+	"\x0fstarted_at_unix\x18\a \x01(\x03R\rstartedAtUnix\x12#\n" +
+	"\rrestart_count\x18\b \x01(\rR\frestartCount\x12\x1f\n" +
+	"\vcpu_percent\x18\t \x01(\x01R\n" +
+	"cpuPercent\x12\x1b\n" +
+	"\tmem_bytes\x18\n" +
+	" \x01(\x04R\bmemBytes\x12&\n" +
+	"\x0fmem_limit_bytes\x18\v \x01(\x04R\rmemLimitBytes\"\xb7\x01\n" +
+	"\x10LocalCheckResult\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x16\n" +
+	"\x06target\x18\x03 \x01(\tR\x06target\x12\x0e\n" +
+	"\x02ok\x18\x04 \x01(\bR\x02ok\x12\x1f\n" +
+	"\vduration_ms\x18\x05 \x01(\x01R\n" +
+	"durationMs\x12\x14\n" +
+	"\x05error\x18\x06 \x01(\tR\x05error\x12\x1c\n" +
+	"\n" +
+	"at_unix_ms\x18\a \x01(\x03R\batUnixMs\"\xfd\x02\n" +
 	"\vMetricBatch\x12(\n" +
 	"\x04host\x18\x01 \x01(\v2\x14.ulmetry.v1.HostInfoR\x04host\x12!\n" +
 	"\ftimestamp_ms\x18\x02 \x01(\x03R\vtimestampMs\x12,\n" +
 	"\asamples\x18\x03 \x03(\v2\x12.ulmetry.v1.SampleR\asamples\x121\n" +
 	"\tprocesses\x18\x04 \x03(\v2\x13.ulmetry.v1.ProcessR\tprocesses\x12\x10\n" +
 	"\x03seq\x18\x05 \x01(\x04R\x03seq\x12)\n" +
-	"\x10interval_seconds\x18\x06 \x01(\rR\x0fintervalSeconds\"a\n" +
+	"\x10interval_seconds\x18\x06 \x01(\rR\x0fintervalSeconds\x125\n" +
+	"\n" +
+	"containers\x18\a \x03(\v2\x15.ulmetry.v1.ContainerR\n" +
+	"containers\x124\n" +
+	"\x06checks\x18\b \x03(\v2\x1c.ulmetry.v1.LocalCheckResultR\x06checks\x12\x16\n" +
+	"\x06docker\x18\t \x01(\bR\x06docker\"a\n" +
 	"\x0eIngestResponse\x12$\n" +
 	"\x0eserver_time_ms\x18\x01 \x01(\x03R\fserverTimeMs\x12)\n" +
 	"\x10accepted_samples\x18\x02 \x01(\rR\x0facceptedSamplesB:Z8github.com/praveshphp/ulmetry/proto/ulmetry/v1;ulmetryv1b\x06proto3"
@@ -563,25 +838,29 @@ func file_ulmetry_v1_metrics_proto_rawDescGZIP() []byte {
 	return file_ulmetry_v1_metrics_proto_rawDescData
 }
 
-var file_ulmetry_v1_metrics_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_ulmetry_v1_metrics_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_ulmetry_v1_metrics_proto_goTypes = []any{
-	(*HostInfo)(nil),       // 0: ulmetry.v1.HostInfo
-	(*Label)(nil),          // 1: ulmetry.v1.Label
-	(*Sample)(nil),         // 2: ulmetry.v1.Sample
-	(*Process)(nil),        // 3: ulmetry.v1.Process
-	(*MetricBatch)(nil),    // 4: ulmetry.v1.MetricBatch
-	(*IngestResponse)(nil), // 5: ulmetry.v1.IngestResponse
+	(*HostInfo)(nil),         // 0: ulmetry.v1.HostInfo
+	(*Label)(nil),            // 1: ulmetry.v1.Label
+	(*Sample)(nil),           // 2: ulmetry.v1.Sample
+	(*Process)(nil),          // 3: ulmetry.v1.Process
+	(*Container)(nil),        // 4: ulmetry.v1.Container
+	(*LocalCheckResult)(nil), // 5: ulmetry.v1.LocalCheckResult
+	(*MetricBatch)(nil),      // 6: ulmetry.v1.MetricBatch
+	(*IngestResponse)(nil),   // 7: ulmetry.v1.IngestResponse
 }
 var file_ulmetry_v1_metrics_proto_depIdxs = []int32{
 	1, // 0: ulmetry.v1.Sample.labels:type_name -> ulmetry.v1.Label
 	0, // 1: ulmetry.v1.MetricBatch.host:type_name -> ulmetry.v1.HostInfo
 	2, // 2: ulmetry.v1.MetricBatch.samples:type_name -> ulmetry.v1.Sample
 	3, // 3: ulmetry.v1.MetricBatch.processes:type_name -> ulmetry.v1.Process
-	4, // [4:4] is the sub-list for method output_type
-	4, // [4:4] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	4, // 4: ulmetry.v1.MetricBatch.containers:type_name -> ulmetry.v1.Container
+	5, // 5: ulmetry.v1.MetricBatch.checks:type_name -> ulmetry.v1.LocalCheckResult
+	6, // [6:6] is the sub-list for method output_type
+	6, // [6:6] is the sub-list for method input_type
+	6, // [6:6] is the sub-list for extension type_name
+	6, // [6:6] is the sub-list for extension extendee
+	0, // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_ulmetry_v1_metrics_proto_init() }
@@ -595,7 +874,7 @@ func file_ulmetry_v1_metrics_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ulmetry_v1_metrics_proto_rawDesc), len(file_ulmetry_v1_metrics_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   6,
+			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

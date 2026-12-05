@@ -52,6 +52,32 @@ message Process {
   string cmdline = 9;           // truncated to 256 bytes
 }
 
+// One container's snapshot (the numeric values are also sent as samples).
+message Container {
+  string id = 1;              // short (12-char) ID
+  string name = 2;
+  string image = 3;
+  string service = 4;         // compose service, or the name
+  string state = 5;           // running, exited, restarting, paused, created, dead
+  string health = 6;          // healthy, unhealthy, starting, or "" (no health check)
+  int64 started_at_unix = 7;
+  uint32 restart_count = 8;
+  double cpu_percent = 9;     // of one core, like `docker stats`
+  uint64 mem_bytes = 10;
+  uint64 mem_limit_bytes = 11;
+}
+
+// Latest result of a check run by the agent on its own host.
+message LocalCheckResult {
+  string name = 1;
+  string kind = 2;            // tcp, http
+  string target = 3;
+  bool ok = 4;
+  double duration_ms = 5;
+  string error = 6;
+  int64 at_unix_ms = 7;
+}
+
 message MetricBatch {
   HostInfo host = 1;
   // Collection time in Unix milliseconds; every sample shares it.
@@ -64,6 +90,13 @@ message MetricBatch {
   uint64 seq = 5;
   // Agent's own collection interval, so the server knows when a host is late.
   uint32 interval_seconds = 6;
+  // Container snapshot; empty when Docker isn't available.
+  repeated Container containers = 7;
+  // Local check results produced since the previous batch.
+  repeated LocalCheckResult checks = 8;
+  // True when the agent has Docker enabled (an empty list then means
+  // "no containers", not "unknown").
+  bool docker = 9;
 }
 
 message IngestResponse {

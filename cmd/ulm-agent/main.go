@@ -22,9 +22,13 @@ import (
 	// like "Europe/Berlin" parse even on minimal hosts without tzdata.
 	_ "time/tzdata"
 
+	"github.com/praveshphp/ulmetry/internal/agent/apm"
 	"github.com/praveshphp/ulmetry/internal/agent/config"
+	"github.com/praveshphp/ulmetry/internal/agent/containers"
 	"github.com/praveshphp/ulmetry/internal/agent/diskqueue"
+	"github.com/praveshphp/ulmetry/internal/agent/dockerapi"
 	"github.com/praveshphp/ulmetry/internal/agent/host"
+	"github.com/praveshphp/ulmetry/internal/agent/localcheck"
 	"github.com/praveshphp/ulmetry/internal/agent/logs"
 	"github.com/praveshphp/ulmetry/internal/agent/proc"
 	"github.com/praveshphp/ulmetry/internal/agent/procfs"
@@ -75,6 +79,12 @@ type agent struct {
 	lastProc time.Time
 	seq      uint64
 
+	// Optional collectors (nil when not configured).
+	dockerAPI *dockerapi.Client
+	contC     *containers.Collector
+	apmAgg    *apm.Aggregator
+	checks    *localcheck.Runner
+
 	infoMu sync.Mutex // guards info: read by the log collector goroutine
 	info   *pb.HostInfo
 }
@@ -119,6 +129,13 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		}
 	}
 	a.info = a.buildHostInfo(hostFS)
+	if cfg.DockerEnabled() {
+		a.dockerAPI = dockerapi.New(cfg.Logs.Docker.Socket)
+		a.contC = containers.New(a.dockerAPI, log)
+	}
+	if cfg.APM.IsEnabled() {
+		a.apmAgg = apm.New(cfg.APM)
+	}
 	log.Info("ulm-agent started", "version", version.Version, "server", cfg.Server,
 		"host", a.info.Hostname, "interval", cfg.Interval, "log_files", len(cfg.Logs.Files), "docker", cfg.DockerEnabled())
 
@@ -137,6 +154,14 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}()
 
 	var wg sync.WaitGroup
+	if len(cfg.Checks) > 0 {
+		a.checks = localcheck.NewRunner(cfg.Checks)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			a.checks.Run(ctx)
+		}()
+	}
 	if lc := a.logCollector(ctx, log); lc != nil {
 		wg.Add(1)
 		go func() {
@@ -155,11 +180,14 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 func (a *agent) logCollector(ctx context.Context, log *slog.Logger) *logs.Collector {
 	pos := logs.LoadPositions(filepath.Join(a.cfg.StateDir, "positions.json"))
 	lc := &logs.Collector{Pos: pos, Sink: sink{a.shipper}, Host: a.hostInfo, Log: log}
+	if a.apmAgg != nil {
+		lc.APM = a.apmAgg // access-log lines also become request metrics
+	}
 	if len(a.cfg.Logs.Files) > 0 {
 		lc.Tailer = logs.NewTailer(a.cfg.Logs.Files, pos, log)
 	}
-	if a.cfg.DockerEnabled() {
-		lc.Docker = logs.NewDocker(a.cfg.Logs.Docker.Socket, pos, log)
+	if a.dockerAPI != nil {
+		lc.Docker = logs.NewDocker(a.dockerAPI, pos, log)
 		go lc.Docker.Run(ctx)
 	}
 	if lc.Tailer == nil && lc.Docker == nil {
@@ -215,6 +243,7 @@ func (a *agent) round(now time.Time) {
 		batch.Processes = procs
 		a.lastProc = now
 	}
+	a.addOptional(batch, now)
 	if err := a.shipper.Enqueue(ship.MetricsPath, batch); err != nil {
 		a.log.Error("enqueue metrics", "err", err)
 	}
@@ -252,5 +281,29 @@ func (a *agent) buildHostInfo(fs *procfs.FS) *pb.HostInfo {
 		CpuCores:      uint32(st.NumCPU),
 		MemTotalBytes: a.hostC.LastMem().Total,
 		BootTimeUnix:  st.BootTime,
+	}
+}
+
+// addOptional adds container, APM and local-check data to a batch.
+func (a *agent) addOptional(batch *pb.MetricBatch, now time.Time) {
+	if a.contC != nil {
+		batch.Docker = true
+		// Bound the wait so a slow Docker daemon can't stall host metrics.
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		samples, snaps, err := a.contC.Collect(ctx, now)
+		cancel()
+		if err != nil {
+			a.log.Debug("docker metrics", "err", err)
+		}
+		batch.Samples = append(batch.Samples, samples...)
+		batch.Containers = snaps
+	}
+	if a.apmAgg != nil {
+		batch.Samples = append(batch.Samples, a.apmAgg.Samples()...)
+	}
+	if a.checks != nil {
+		results, samples := a.checks.Take()
+		batch.Checks = results
+		batch.Samples = append(batch.Samples, samples...)
 	}
 }

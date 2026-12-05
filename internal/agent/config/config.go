@@ -11,6 +11,8 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/praveshphp/ulmetry/internal/agent/apm"
+	"github.com/praveshphp/ulmetry/internal/agent/localcheck"
 	"github.com/praveshphp/ulmetry/internal/agent/logs"
 )
 
@@ -44,6 +46,11 @@ type Config struct {
 	SpillMaxBytes int64 `yaml:"spill_max_bytes"`
 
 	Logs LogsConfig `yaml:"logs"`
+
+	// APM turns access-log lines into per-route request metrics.
+	APM apm.Config `yaml:"apm"`
+	// Checks run from this host (TCP/HTTP).
+	Checks []localcheck.Check `yaml:"checks"`
 }
 
 // LogsConfig selects the logs to ship.
@@ -135,6 +142,19 @@ func (c *Config) validate() error {
 	}
 	if c.TopProcesses < 0 {
 		c.TopProcesses = 0
+	}
+	if s := c.APM.StaticAssets; s != "" && s != "group" && s != "ignore" {
+		return fmt.Errorf("apm.static_assets must be group or ignore")
+	}
+	names := map[string]bool{}
+	for i := range c.Checks {
+		if err := c.Checks[i].Validate(); err != nil {
+			return err
+		}
+		if names[c.Checks[i].Name] {
+			return fmt.Errorf("check name %q is used twice", c.Checks[i].Name)
+		}
+		names[c.Checks[i].Name] = true
 	}
 	for i, f := range c.Logs.Files {
 		if f.Path == "" {

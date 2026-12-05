@@ -28,7 +28,9 @@ type Collector struct {
 	Pos    *Positions
 	Sink   Sink
 	Host   func() *pb.HostInfo // a fresh copy each call
-	Log    *slog.Logger
+	// APM, if set, sees every entry (access-log lines become request metrics).
+	APM interface{ ObserveEntry(*pb.LogEntry) }
+	Log *slog.Logger
 
 	seq uint64
 }
@@ -68,6 +70,11 @@ func (c *Collector) collect(now time.Time) {
 	}
 	if c.Docker != nil {
 		entries = append(entries, c.Docker.Drain(20000)...)
+	}
+	if c.APM != nil {
+		for _, e := range entries {
+			c.APM.ObserveEntry(e)
+		}
 	}
 	for len(entries) > 0 {
 		n, size := 0, 0

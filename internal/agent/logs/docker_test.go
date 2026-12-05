@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/praveshphp/ulmetry/internal/agent/dockerapi"
 )
 
 // frame builds one multiplexed Docker log frame.
@@ -72,7 +74,7 @@ func TestDockerFollowsContainers(t *testing.T) {
 	defer srv.Close()
 
 	pos := LoadPositions("")
-	d := NewDocker(sock, pos, quiet)
+	d := NewDocker(dockerapi.New(sock), pos, quiet)
 	d.startedAt = time.Now().Add(-time.Hour) // treat the container as new: no 'since'
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
