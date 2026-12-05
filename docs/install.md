@@ -62,7 +62,7 @@ ULM_INGEST_DOMAIN=ingest.example.com  # agents, OpenTelemetry, install.sh
 ULM_TLS_EMAIL=you@example.com
 ```
 
-Both names get certificates automatically (unless `ULM_TLS_DOMAINS` or a certificate file is set), `ULM_PUBLIC_URL` defaults to the app name, and the installer and Setup page use the ingest name. SaaS mode also opens sign-up and refuses uptime checks of private addresses. Set SMTP (below) so new users get confirmation, reset and invitation emails.
+Both names get certificates automatically (unless `ULM_TLS_DOMAINS` or a certificate file is set), `ULM_PUBLIC_URL` defaults to the app name, and the installer and Setup page use the ingest name. SaaS mode also opens sign-up, refuses uptime checks of private addresses and sets a 30-second minimum check interval (plans can raise it). Set SMTP (below) so new users get confirmation, reset and invitation emails.
 
 ### 4. Other settings
 

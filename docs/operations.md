@@ -55,7 +55,7 @@ See [BENCHMARKS.md](BENCHMARKS.md). A 2-vCPU / 4 GB server handles hundreds of h
 
 **Two-factor login:** anyone can switch it on under **Settings → My account** (authenticator app plus 10 recovery codes). An owner can require it for the whole organisation; members without it then only see their account page until they set it up. If someone loses their phone and codes, a super-admin can turn it off for them under **Admin → Users**.
 
-**Protection:** logins are limited per IP address and per account (about 10 tries, then one a minute), as are sign-ups and "email me a link" requests. Behind a reverse proxy, set `-trust-proxy` so the real client address is used.
+**Protection:** password attempts are limited per account (10, then one a minute) and per IP address (30, then one every 10 seconds). Sign-ups are limited to 5 per IP address (then one every 10 minutes) and "email me a link" requests to 5 (then one every 5 minutes). Behind a reverse proxy, set `-trust-proxy` so the real client address is used.
 
 ## Plans and limits
 

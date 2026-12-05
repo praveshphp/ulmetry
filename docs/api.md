@@ -48,7 +48,7 @@ The organisation always comes from the session (the one currently open) or the k
 | `POST /api/v1/account/2fa/recovery-codes` | `{password}` → a new set |
 | `GET /api/v1/health` | liveness, no auth |
 
-Rate limits: about 10 password attempts per account and 30 per IP address, then one per minute (`429`).
+Rate limits (`429`): 10 password attempts per account (then one a minute) and 30 per IP address (then one every 10 seconds); sign-ups 5 per IP (then one every 10 minutes); verification and reset emails 5 per IP (then one every 5 minutes).
 
 ## Organisation, members and keys
 

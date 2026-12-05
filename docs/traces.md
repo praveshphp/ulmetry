@@ -9,7 +9,7 @@ OpenTelemetry Collector can send them; nothing Ulmetry-specific is needed.
 | OTLP/gRPC | `<server>:4317` | |
 | Main port | `https://<server>/v1/traces`, or gRPC to `<server>:443` | for one `ingest.` address behind TLS |
 
-Authenticate with an **ingest key** (`ulm-server key create`):
+Authenticate with an **ingest key** from **Settings → API keys** (or `ulm-server key create`):
 `authorization: Bearer ulm_...` (a header for HTTP, metadata for gRPC). The
 organisation comes from the key; nothing in the payload can choose it.
 
