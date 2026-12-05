@@ -15,16 +15,21 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/grpc"
+
 	"github.com/praveshphp/ulmetry/internal/alert"
 	"github.com/praveshphp/ulmetry/internal/api"
 	"github.com/praveshphp/ulmetry/internal/auth"
 	"github.com/praveshphp/ulmetry/internal/hosts"
 	"github.com/praveshphp/ulmetry/internal/ingest"
+	"github.com/praveshphp/ulmetry/internal/otlp"
 	"github.com/praveshphp/ulmetry/internal/query"
 	"github.com/praveshphp/ulmetry/internal/secrets"
 	"github.com/praveshphp/ulmetry/internal/store/logstore"
 	"github.com/praveshphp/ulmetry/internal/store/metricstore"
 	"github.com/praveshphp/ulmetry/internal/store/sqlstore"
+	"github.com/praveshphp/ulmetry/internal/store/tracestore"
+	"github.com/praveshphp/ulmetry/internal/traces"
 	"github.com/praveshphp/ulmetry/internal/uptime"
 	"github.com/praveshphp/ulmetry/internal/version"
 	"github.com/praveshphp/ulmetry/web"
@@ -39,7 +44,11 @@ type Config struct {
 	SecureCookies       bool          // set when served over HTTPS
 	PublicURL           string        // dashboard URL used in notification links
 	SMTP                alert.SMTPConfig
-	BlockPrivateTargets bool // uptime checks may not target private addresses
+	BlockPrivateTargets bool          // uptime checks may not target private addresses
+	TraceRetention      time.Duration // default 3 days
+	TraceSampleRate     float64       // share of ordinary traces kept (default 0.1)
+	OTLPGRPCListen      string        // e.g. ":4317" ("" = off; gRPC is also served on the main port)
+	OTLPHTTPListen      string        // e.g. ":4318" ("" = off; /v1/traces is also on the main port)
 	Log                 *slog.Logger
 }
 
@@ -91,19 +100,27 @@ func Run(ctx context.Context, cfg Config) error {
 	logs.OnAppend = counters.Observe // count log-match rules at ingest
 	alerts := alert.NewEngine(store, engine, registry, checks, counters, dispatcher, strings.TrimRight(cfg.PublicURL, "/"), log)
 
+	// OpenTelemetry traces: receiver -> pipeline (request metrics + tail
+	// sampling) -> trace store.
+	traceStore := tracestore.NewManager(cfg.DataDir, tracestore.Options{Retention: cfg.TraceRetention}, log)
+	pipeline := traces.New(traceStore, metrics, traces.Options{SampleRate: cfg.TraceSampleRate}, log)
+	receiver := otlp.NewReceiver(keys, pipeline, log)
+	grpcServer := receiver.GRPCServer()
+
 	mux := http.NewServeMux()
 	mux.Handle("POST /ingest/v1/metrics", ingest.NewMetricsHandler(keys, registry, metrics, log))
 	mux.Handle("POST /ingest/v1/logs", ingest.NewLogsHandler(keys, registry, logs, log))
+	mux.Handle("POST /v1/traces", receiver) // OTLP/HTTP on the main port too
 	api.New(api.Deps{
 		Store: store, Sessions: auth.NewSessionCache(store, time.Minute), Hosts: registry, Query: engine, Logs: logs,
-		Uptime: checks, Prober: prober, Alerts: alerts, Notify: dispatcher, Secrets: box, EmailOn: cfg.SMTP.Enabled(),
+		Uptime: checks, Prober: prober, Alerts: alerts, Traces: traceStore, Notify: dispatcher, Secrets: box, EmailOn: cfg.SMTP.Enabled(),
 		Log: log, SecureCookies: cfg.SecureCookies,
 	}).Register(mux)
 	mux.Handle("/", web.Handler())
 
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           securityHeaders(mux),
+		Handler:           withGRPC(grpcServer, securityHeaders(mux)),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,
@@ -136,12 +153,34 @@ func Run(ctx context.Context, cfg Config) error {
 	start(checks.Run)
 	start(dispatcher.Run)
 	start(alerts.Run)
+	start(traceStore.Run)
+	// The pipeline gets its own context: on shutdown it must hand its last
+	// traces to the store before the store closes.
+	pipeCtx, stopPipe := context.WithCancel(context.Background())
+	pipeDone := make(chan struct{})
+	go func() { defer close(pipeDone); pipeline.Run(pipeCtx) }()
+	stopAll := func() {
+		grpcServer.Stop()
+		stopPipe()
+		<-pipeDone
+		stopBG()
+		wg.Wait()
+	}
+	otlpServers, err := startOTLP(cfg, receiver, grpcServer, log)
+	if err != nil {
+		stopAll()
+		return err
+	}
+	defer func() {
+		for _, s := range otlpServers {
+			s.Close()
+		}
+	}()
 	start(func(ctx context.Context) { cleanSessions(ctx, store, log) })
 
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
-		stopBG()
-		wg.Wait()
+		stopAll()
 		return err
 	}
 	log.Info("ulm-server listening", "addr", ln.Addr().String(), "data", cfg.DataDir, "version", version.Version)
@@ -152,8 +191,7 @@ func Run(ctx context.Context, cfg Config) error {
 
 	select {
 	case err := <-errc:
-		stopBG()
-		wg.Wait()
+		stopAll()
 		return err
 	case <-ctx.Done():
 	}
@@ -167,8 +205,7 @@ func Run(ctx context.Context, cfg Config) error {
 	if err := <-errc; err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Warn("serve", "err", err)
 	}
-	stopBG()
-	wg.Wait() // registry and key cache flush on their way out
+	stopAll() // pipeline hands over its last traces, then stores flush and close
 	return nil
 }
 
@@ -196,4 +233,48 @@ func cleanSessions(ctx context.Context, store *sqlstore.Store, log *slog.Logger)
 			}
 		}
 	}
+}
+
+// withGRPC sends gRPC calls (HTTP/2 + application/grpc) to the gRPC server
+// and everything else to next, so one port can serve both.
+func withGRPC(g *grpc.Server, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if otlp.IsGRPC(r) {
+			g.ServeHTTP(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// closer is a running listener we stop on shutdown.
+type closer interface{ Close() error }
+
+// startOTLP opens the dedicated OTLP ports (4317 gRPC, 4318 HTTP).
+func startOTLP(cfg Config, r *otlp.Receiver, g *grpc.Server, log *slog.Logger) ([]closer, error) {
+	var out []closer
+	if cfg.OTLPGRPCListen != "" {
+		ln, err := net.Listen("tcp", cfg.OTLPGRPCListen)
+		if err != nil {
+			return nil, fmt.Errorf("otlp grpc listener: %w", err)
+		}
+		go g.Serve(ln) // stopped by grpcServer.Stop() on shutdown
+		log.Info("otlp grpc listening", "addr", ln.Addr().String())
+	}
+	if cfg.OTLPHTTPListen != "" {
+		ln, err := net.Listen("tcp", cfg.OTLPHTTPListen)
+		if err != nil {
+			return nil, fmt.Errorf("otlp http listener: %w", err)
+		}
+		mux := http.NewServeMux()
+		mux.Handle("POST /v1/traces", r)
+		hs := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 60 * time.Second}
+		hs.Protocols = new(http.Protocols)
+		hs.Protocols.SetHTTP1(true)
+		hs.Protocols.SetUnencryptedHTTP2(true)
+		go hs.Serve(ln)
+		out = append(out, hs)
+		log.Info("otlp http listening", "addr", ln.Addr().String())
+	}
+	return out, nil
 }

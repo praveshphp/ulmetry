@@ -50,7 +50,7 @@ func TestAPMServicesAndEndpoints(t *testing.T) {
 	if code := e.get(t, "/api/v1/apm/services?range=15m", alice, &svc); code != 200 {
 		t.Fatalf("services: %d", code)
 	}
-	if len(svc.Services) != 1 || svc.Services[0].Service != "shop" {
+	if len(svc.Services) != 1 || svc.Services[0].Service != "shop" || svc.Services[0].Source != "access_log" {
 		t.Fatalf("services = %+v (org B's service must not appear)", svc.Services)
 	}
 	s := svc.Services[0]

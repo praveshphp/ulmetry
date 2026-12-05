@@ -21,6 +21,7 @@ import (
 	"github.com/praveshphp/ulmetry/internal/store/logstore"
 	"github.com/praveshphp/ulmetry/internal/store/metricstore"
 	"github.com/praveshphp/ulmetry/internal/store/sqlstore"
+	"github.com/praveshphp/ulmetry/internal/store/tracestore"
 	"github.com/praveshphp/ulmetry/internal/uptime"
 )
 
@@ -31,6 +32,7 @@ type testEnv struct {
 	logs    *logstore.Manager
 	up      *uptime.Service
 	metrics *metricstore.Manager
+	traces  *tracestore.Manager
 	orgA    int64
 	orgB    int64
 }
@@ -58,18 +60,20 @@ func newTestEnv(t *testing.T) *testEnv {
 	lm := logstore.NewManager(filepath.Join(dir, "data"), logstore.Options{}, log)
 	t.Cleanup(func() { lm.Close() })
 	q := query.NewEngine(m, log)
+	tm := tracestore.NewManager(filepath.Join(dir, "data"), tracestore.Options{}, log)
+	t.Cleanup(func() { tm.Close() })
 	box, _ := secrets.New(make([]byte, 32))
 	prober := uptime.NewProber(false)
 	up := uptime.NewService(store, m, prober, log)
 	d := alert.NewDispatcher(store, box, alert.SMTPConfig{}, log)
 	eng := alert.NewEngine(store, q, reg, up, alert.NewLogCounters(), d, "", log)
 	api := New(Deps{Store: store, Sessions: auth.NewSessionCache(store, time.Minute), Hosts: reg, Query: q, Logs: lm,
-		Uptime: up, Prober: prober, Alerts: eng, Notify: d, Secrets: box, Log: log})
+		Uptime: up, Prober: prober, Alerts: eng, Notify: d, Secrets: box, Traces: tm, Log: log})
 	mux := http.NewServeMux()
 	api.Register(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return &testEnv{srv: srv, store: store, reg: reg, logs: lm, up: up, metrics: m, orgA: a.ID, orgB: b.ID}
+	return &testEnv{srv: srv, store: store, reg: reg, logs: lm, up: up, metrics: m, traces: tm, orgA: a.ID, orgB: b.ID}
 }
 
 // send makes a JSON request and decodes the response into out (if set).

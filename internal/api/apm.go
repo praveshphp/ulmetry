@@ -17,6 +17,9 @@ import (
 // access logs (and, from milestone 5, from traces): all queries below go
 // through the normal PromQL engine, scoped to the session's org.
 
+// keySep joins label values into one map key (a NUL can't occur in them).
+const keySep = "\x00"
+
 var apmRanges = map[string]time.Duration{"15m": 15 * time.Minute, "1h": time.Hour, "6h": 6 * time.Hour, "24h": 24 * time.Hour}
 
 func (a *API) registerAPM(mux *http.ServeMux) {
@@ -60,7 +63,7 @@ func (a *API) instantBy(r *http.Request, qs string, keys ...string) (map[string]
 		for i, k := range keys {
 			parts[i] = s.Labels[k]
 		}
-		out[strings.Join(parts, "\x00")] = s.Value
+		out[strings.Join(parts, keySep)] = s.Value
 	}
 	return out, nil
 }
@@ -75,6 +78,7 @@ func num(v float64, ok bool) *float64 {
 
 type apmRow struct {
 	Service         string    `json:"service,omitempty"`
+	Source          string    `json:"source,omitempty"` // access_log or trace
 	Method          string    `json:"method,omitempty"`
 	Route           string    `json:"route,omitempty"`
 	RPS             float64   `json:"rps"`
@@ -165,7 +169,7 @@ func (a *API) apmServices(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	rows, err := a.apmQueries(r, rng, sel, []string{"service"}, []string{"0.95"})
+	rows, err := a.apmQueries(r, rng, sel, []string{"service", "source"}, []string{"0.95"})
 	if err != nil {
 		a.apmError(w, err)
 		return
@@ -175,12 +179,12 @@ func (a *API) apmServices(w http.ResponseWriter, r *http.Request) {
 	step := max(d/30, 30*time.Second)
 	spark, err := a.query.QueryRange(r.Context(), query.RangeRequest{
 		OrgID: sessionFrom(r.Context()).OrgID,
-		Query: fmt.Sprintf(`sum by (service) (rate(http_server_requests_total{%s}[$window]))`, strings.Join(sel, ",")),
+		Query: fmt.Sprintf(`sum by (service, source) (rate(http_server_requests_total{%s}[$window]))`, strings.Join(sel, ",")),
 		Start: end.Add(-d), End: end, Step: step,
 	})
 	if err == nil {
 		for _, s := range spark.Series {
-			if row, ok := rows[s.Labels["service"]]; ok {
+			if row, ok := rows[s.Labels["service"]+keySep+s.Labels["source"]]; ok {
 				row.Spark = make([]float64, len(s.Values))
 				for i, v := range s.Values {
 					if math.IsNaN(v) {
@@ -193,7 +197,7 @@ func (a *API) apmServices(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]*apmRow, 0, len(rows))
 	for k, row := range rows {
-		row.Service = k
+		row.Service, row.Source, _ = strings.Cut(k, keySep)
 		out = append(out, row)
 	}
 	slices.SortFunc(out, func(x, y *apmRow) int { return cmpFloat(y.RPS, x.RPS) })
@@ -212,6 +216,9 @@ func (a *API) apmEndpoints(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sel = append(sel, "service="+strconv.Quote(svc))
+	if src := r.URL.Query().Get("source"); src != "" {
+		sel = append(sel, "source="+strconv.Quote(src))
+	}
 	rows, err := a.apmQueries(r, rng, sel, []string{"method", "route"}, []string{"0.5", "0.95", "0.99"})
 	if err != nil {
 		a.apmError(w, err)
@@ -222,7 +229,7 @@ func (a *API) apmEndpoints(w http.ResponseWriter, r *http.Request) {
 	var all float64
 	out := make([]*apmRow, 0, len(rows))
 	for k, row := range rows {
-		method, route, _ := strings.Cut(k, "\x00")
+		method, route, _ := strings.Cut(k, keySep)
 		row.Method, row.Route = method, route
 		if row.AvgMs != nil {
 			all += row.RPS * *row.AvgMs

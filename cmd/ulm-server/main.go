@@ -106,6 +106,10 @@ func cmdServe(args []string) error {
 	secure := fs.Bool("secure-cookies", os.Getenv("ULM_SECURE_COOKIES") == "1", "mark cookies Secure (set when served over HTTPS)")
 	publicURL := fs.String("public-url", os.Getenv("ULM_PUBLIC_URL"), "dashboard URL for links in notifications, e.g. https://app.example.com (env ULM_PUBLIC_URL)")
 	blockPrivate := fs.Bool("checks-block-private", os.Getenv("ULM_CHECKS_BLOCK_PRIVATE") == "1", "refuse uptime checks to private/loopback addresses (env ULM_CHECKS_BLOCK_PRIVATE=1)")
+	traceRetention := fs.Duration("trace-retention", 72*time.Hour, "trace retention")
+	sampleRate := fs.Float64("trace-sample-rate", 0.1, "share of ordinary traces kept (errors and slow traces are always kept)")
+	otlpGRPC := fs.String("otlp-grpc", env("ULM_OTLP_GRPC", ":4317"), "OTLP gRPC listen address, empty to disable (env ULM_OTLP_GRPC)")
+	otlpHTTP := fs.String("otlp-http", env("ULM_OTLP_HTTP", ":4318"), "OTLP HTTP listen address, empty to disable (env ULM_OTLP_HTTP)")
 	debug := fs.Bool("debug", false, "debug logging")
 	fs.Parse(args)
 
@@ -129,6 +133,7 @@ func cmdServe(args []string) error {
 	return server.Run(ctx, server.Config{
 		DataDir: *data, Listen: *listen, Retention: *retention, LogRetention: *logRetention, SecureCookies: *secure,
 		PublicURL: *publicURL, SMTP: smtpCfg, BlockPrivateTargets: *blockPrivate, Log: log,
+		TraceRetention: *traceRetention, TraceSampleRate: *sampleRate, OTLPGRPCListen: *otlpGRPC, OTLPHTTPListen: *otlpHTTP,
 	})
 }
 

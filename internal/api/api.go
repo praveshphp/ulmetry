@@ -19,6 +19,7 @@ import (
 	"github.com/praveshphp/ulmetry/internal/secrets"
 	"github.com/praveshphp/ulmetry/internal/store/logstore"
 	"github.com/praveshphp/ulmetry/internal/store/sqlstore"
+	"github.com/praveshphp/ulmetry/internal/store/tracestore"
 	"github.com/praveshphp/ulmetry/internal/uptime"
 )
 
@@ -39,6 +40,7 @@ type Deps struct {
 	Alerts   *alert.Engine
 	Notify   *alert.Dispatcher
 	Secrets  *secrets.Box
+	Traces   *tracestore.Manager
 	EmailOn  bool // SMTP is configured
 	Log      *slog.Logger
 	// SecureCookies sets the Secure flag (cookie only sent over HTTPS).
@@ -81,6 +83,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	a.registerAlerts(mux)
 	a.registerStatus(mux)
 	a.registerAPM(mux)
+	a.registerTraces(mux)
 	// Unknown /api paths get a JSON 404 rather than the dashboard's HTML.
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no such endpoint")

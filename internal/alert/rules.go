@@ -342,6 +342,7 @@ func (e *Engine) observeTLS(r sqlstore.Rule, states []uptime.State, now time.Tim
 // service — or per endpoint when Route is set.
 type APMRuleConfig struct {
 	Service       string  `json:"service,omitempty"`
+	Source        string  `json:"source,omitempty"` // access_log or trace (empty = both)
 	Route         string  `json:"route,omitempty"`
 	Method        string  `json:"method,omitempty"`
 	Metric        string  `json:"metric"` // error_rate (% of 5xx), p50, p95, p99 (ms), rps
@@ -412,7 +413,7 @@ func apmQuery(c APMRuleConfig) string {
 	if c.WindowMinutes == 0 {
 		w = "5m"
 	}
-	sel := matchers("service", c.Service, "route", c.Route, "method", c.Method)
+	sel := matchers("service", c.Service, "route", c.Route, "method", c.Method, "source", c.Source)
 	by := "service"
 	if c.Route != "" {
 		by = "service, method, route"
