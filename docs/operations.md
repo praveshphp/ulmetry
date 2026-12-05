@@ -156,14 +156,14 @@ Under **Admin → Legal** a super-admin publishes the **privacy policy**, **term
 
 By default every uptime check runs from the server itself. To confirm failures from other places, run probes on small servers elsewhere (any Linux VPS; a probe needs about 15 MB of RAM and outbound HTTPS to the main server only):
 
-1. **Admin → Probes → Add a probe** with a region name (`eu-west`, `us-east`…). Copy the token: it's shown once.
+1. **Admin → Probes → Add a probe** with a region name (`eu-west`, `us-east`…: up to 32 lower-case letters, digits and dashes). Copy the token: it's shown once.
 2. On the probe server, with the `ulm-server` binary:
 
    ```bash
    ULM_PROBE_TOKEN=ulmp_... ulm-server probe -server https://app.example.com
    ```
 
-   To keep it running, a systemd unit `/etc/systemd/system/ulm-probe.service`:
+   `-server` can also come from `ULM_SERVER`; `-debug` logs more. The token is read only from the environment (flags show up in `ps`). To keep it running, a systemd unit `/etc/systemd/system/ulm-probe.service`:
 
    ```ini
    [Unit]
