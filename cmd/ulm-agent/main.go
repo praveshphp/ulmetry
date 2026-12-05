@@ -357,6 +357,7 @@ func (a *agent) hostInfo() *pb.HostInfo {
 	return &pb.HostInfo{
 		Hostname: i.Hostname, MachineId: i.MachineId, Os: i.Os, Kernel: i.Kernel, Arch: i.Arch,
 		AgentVersion: i.AgentVersion, CpuCores: i.CpuCores, MemTotalBytes: i.MemTotalBytes, BootTimeUnix: i.BootTimeUnix,
+		ConfigVersion: i.ConfigVersion,
 	}
 }
 

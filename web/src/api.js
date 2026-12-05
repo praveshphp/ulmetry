@@ -58,6 +58,14 @@ export const api = {
   agentConfig: (hostId = 0) => request('GET', `/api/v1/agent-config${hostId ? `?host_id=${hostId}` : ''}`),
   saveAgentConfig: (hostId, yaml) => request('PUT', `/api/v1/agent-config${hostId ? `?host_id=${hostId}` : ''}`, { yaml }),
 
+  // Custom dashboards.
+  dashboards: () => request('GET', '/api/v1/dashboards'),
+  dashboard: (id) => request('GET', `/api/v1/dashboards/${id}`),
+  createDashboard: (name, spec) => request('POST', '/api/v1/dashboards', { name, spec }),
+  saveDashboard: (id, name, spec) => request('PUT', `/api/v1/dashboards/${id}`, { name, spec }),
+  deleteDashboard: (id) => request('DELETE', `/api/v1/dashboards/${id}`),
+  metricNames: () => request('GET', '/api/v1/metrics/names'),
+
   // Server admin.
   serverInfo: () => request('GET', '/api/v1/admin/server'),
   backups: () => request('GET', '/api/v1/admin/backups'),

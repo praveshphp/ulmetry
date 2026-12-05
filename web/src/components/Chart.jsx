@@ -85,7 +85,7 @@ export function Chart({ title, subtitle, unit = 'number', queries, range, refres
       },
       axes: [
         { ...axis },
-        { ...axis, size: 64, values: (u, splits) => splits.map((v) => fmt(v)) },
+        { ...axis, size: 64, values: (u, splits) => splits.map((v) => (unit === "percent" ? fmtPercent(v, tickDigits(splits)) : fmt(v))) },
       ],
       series: [
         {},
@@ -196,4 +196,11 @@ function tooltipPlugin(tipRef, fmt) {
 
 function escapeHTML(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// tickDigits picks enough decimals that neighbouring axis ticks differ
+// (e.g. 0.02%, 0.04% instead of 0.0%, 0.0% on a nearly idle CPU).
+function tickDigits(splits) {
+  const step = splits.length > 1 ? Math.abs(splits[1] - splits[0]) : 1;
+  return step >= 1 ? 0 : step >= 0.1 ? 1 : step >= 0.01 ? 2 : 3;
 }

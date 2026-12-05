@@ -57,6 +57,10 @@ type Container struct {
 }
 
 // LocalCheck is the latest result of a check run by the agent.
+// staleCheckAfter: a local check result not refreshed for this long is
+// dropped from the host page (its check was removed from the config).
+const staleCheckAfter = 10 * time.Minute
+
 type LocalCheck struct {
 	Name       string    `json:"name"`
 	Kind       string    `json:"kind"`
@@ -225,6 +229,10 @@ func (r *Registry) SetLatest(hostID int64, l Latest) {
 	}
 	l.LocalChecks = l.LocalChecks[:0:0]
 	for _, c := range merged {
+		// A check that stopped reporting was removed from the agent config.
+		if !c.At.IsZero() && time.Since(c.At) > staleCheckAfter {
+			continue
+		}
 		l.LocalChecks = append(l.LocalChecks, c)
 	}
 	slices.SortFunc(l.LocalChecks, func(a, b LocalCheck) int { return strings.Compare(a.Name, b.Name) })

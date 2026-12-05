@@ -203,4 +203,18 @@ CREATE TABLE agent_configs (
     PRIMARY KEY (org_id, host_id)
 ) WITHOUT ROWID;
 `,
+
+	// 5: milestone 6 — custom dashboards; the panel layout is JSON (the
+	// same document as export/import).
+	`
+CREATE TABLE dashboards (
+    id         INTEGER PRIMARY KEY,
+    org_id     INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+    name       TEXT    NOT NULL,
+    spec       TEXT    NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX dashboards_org ON dashboards(org_id, name);
+`,
 }

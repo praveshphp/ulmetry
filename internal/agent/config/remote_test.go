@@ -47,3 +47,17 @@ func TestRemoteVersion(t *testing.T) {
 		t.Errorf("versions %d %d", a, b)
 	}
 }
+
+func TestApplyRemoteReplacesLists(t *testing.T) {
+	cfg := Defaults()
+	cfg.Server, cfg.APIKey = "https://s", "k"
+	if err := ApplyRemote(&cfg, "checks:\n  - name: a\n    type: tcp\n    target: 127.0.0.1:1\n  - name: b\n    type: tcp\n    target: 127.0.0.1:2\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyRemote(&cfg, "checks:\n  - name: c\n    type: tcp\n    target: 127.0.0.1:3\n"); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Checks) != 1 || cfg.Checks[0].Name != "c" {
+		t.Errorf("checks = %+v, want only c", cfg.Checks)
+	}
+}

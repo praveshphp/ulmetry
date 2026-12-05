@@ -97,6 +97,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	a.registerTraces(mux)
 	a.registerAdmin(mux)
 	a.registerAgentConfig(mux)
+	a.registerDashboards(mux)
 	// Unknown /api paths get a JSON 404 rather than the dashboard's HTML.
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no such endpoint")

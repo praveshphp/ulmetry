@@ -2,8 +2,13 @@ package metricstore
 
 import (
 	"context"
+	"io/fs"
+	"log/slog"
 	"math"
 	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -145,5 +150,54 @@ func TestIsCounter(t *testing.T) {
 		if isCounter(name) != want {
 			t.Errorf("isCounter(%q) = %v", name, !want)
 		}
+	}
+}
+
+// BenchmarkDiskBytesPerSample measures compressed TSDB size: one host's
+// day (50 series at 10 s: constants, counters and noisy gauges, like an
+// agent sends) written, compacted into a block, and measured on disk.
+// Run with -benchtime=1x.
+func BenchmarkDiskBytesPerSample(b *testing.B) {
+	for b.Loop() {
+		dir := b.TempDir()
+		m := New(dir, Options{}, slog.New(slog.DiscardHandler))
+		start := time.Now().Add(-26 * time.Hour).Truncate(time.Hour)
+		n := 0
+		m.Use(1, func(db *tsdb.DB) error {
+			app := db.AppenderV2(context.Background())
+			for i := 0; i < 8640; i++ {
+				ts := start.Add(time.Duration(i) * 10 * time.Second).UnixMilli()
+				for s := 0; s < 50; s++ {
+					var v float64
+					switch s % 3 {
+					case 0: // sizes, totals: rarely change
+						v = float64(8 << 30)
+					case 1: // counters
+						v = float64(i * (s + 1) * 37)
+					default: // percentages and rates: noisy, two decimals
+						v = math.Round((50+20*math.Sin(float64(i)/90+float64(s))+5*math.Sin(float64(i*7+s)))*100) / 100
+					}
+					app.Append(0, labels.FromStrings("__name__", "m", "s", strconv.Itoa(s), "host", "h1"), 0, ts, v, nil, nil, storage.AOptions{})
+					n++
+				}
+				if i%360 == 359 {
+					app.Commit()
+					app = db.AppenderV2(context.Background())
+				}
+			}
+			app.Commit()
+			return db.Compact(context.Background())
+		})
+		m.Close()
+		var blocks int64
+		filepath.WalkDir(m.Dir(1), func(p string, d fs.DirEntry, err error) error {
+			if err == nil && d.Type().IsRegular() && !strings.Contains(p, "wal") && !strings.Contains(p, "chunks_head") {
+				info, _ := d.Info()
+				blocks += info.Size()
+			}
+			return nil
+		})
+		b.ReportMetric(float64(blocks)/float64(n), "bytes/sample")
+		b.ReportMetric(float64(n), "samples")
 	}
 }

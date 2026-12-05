@@ -336,3 +336,34 @@ func (e *Engine) resolution(org int64, start time.Time, span time.Duration) metr
 func lookback(res metricstore.Resolution) time.Duration {
 	return max(2*time.Minute, 2*res.Step())
 }
+
+// Validate checks a dashboard query without running it: the PromQL subset
+// and syntax, with $window and $host placeholders filled in.
+func (e *Engine) Validate(q string) error {
+	if len(q) == 0 || len(q) > MaxQueryLength {
+		return badRequest("query must be 1–%d characters", MaxQueryLength)
+	}
+	q = strings.ReplaceAll(ExpandWindow(q, time.Minute), "$host", ".+")
+	return e.check(q)
+}
+
+// MetricNames lists the metric names an org has written in the last day,
+// for the dashboard query builder.
+func (e *Engine) MetricNames(ctx context.Context, orgID int64) ([]string, error) {
+	var out []string
+	err := e.metrics.Use(orgID, func(db *tsdb.DB) error {
+		now := time.Now()
+		q, err := db.Querier(now.Add(-24*time.Hour).UnixMilli(), now.UnixMilli())
+		if err != nil {
+			return err
+		}
+		defer q.Close()
+		names, _, err := q.LabelValues(ctx, "__name__", nil)
+		if err != nil {
+			return err
+		}
+		out = append([]string(nil), names...) // copy: the querier owns its strings
+		return nil
+	})
+	return out, err
+}
