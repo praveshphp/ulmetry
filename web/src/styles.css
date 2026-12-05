@@ -335,3 +335,10 @@ a.stat { text-decoration: none; }
 .banner { padding: 16px; margin-bottom: 16px; font-size: 15px; }
 .banner.good { border-left: 4px solid var(--status-good); }
 .banner.critical { border-left: 4px solid var(--status-critical); }
+
+/* ---- APM ---- */
+.spark { display: block; }
+.share { display: inline-block; width: 70px; height: 6px; background: var(--surface-2); border-radius: 3px; overflow: hidden; vertical-align: middle; }
+.share span { display: block; height: 100%; background: var(--series-1); border-radius: 3px; }
+tr.selected td { background: var(--surface-2); }
+.section-title { font-size: 14px; margin: 4px 0 10px; font-weight: 600; }

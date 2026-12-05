@@ -46,6 +46,10 @@ export const api = {
   setStatusPage: (p) => request('PUT', '/api/v1/status-page', p),
   publicStatus: (slug) => request('GET', `/api/v1/public/status/${encodeURIComponent(slug)}`),
 
+  // APM (request metrics from access logs; traces from milestone 5).
+  apmServices: (range, host) => request('GET', `/api/v1/apm/services?${logParams({ range, host })}`),
+  apmEndpoints: (service, range, host) => request('GET', `/api/v1/apm/endpoints?${logParams({ service, range, host })}`),
+
   // Alerts.
   activeAlerts: () => request('GET', '/api/v1/alerts/active'),
   alertHistory: (before = 0) => request('GET', `/api/v1/alerts/history?limit=100${before ? `&before=${before}` : ''}`),

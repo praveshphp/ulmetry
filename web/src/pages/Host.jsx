@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { Chart } from '../components/Chart.jsx';
 import { LogList } from '../components/LogList.jsx';
-import { fmtAgo, fmtBytes, fmtDuration, fmtPercent } from '../format.js';
+import { fmtAgo, fmtBytes, fmtDuration, fmtMs, fmtPercent } from '../format.js';
+import { Badge } from '../components/Form.jsx';
 import { Link } from '../router.jsx';
 import { hostStatus } from './Overview.jsx';
 
@@ -90,6 +91,8 @@ export function Host({ id, theme, onUnauthorized }) {
         {charts.map((c) => <Chart key={c.title} {...c} range={range} refreshKey={tick} theme={theme} />)}
       </div>
 
+      {host.docker && <Containers list={host.containers} hostId={id} range={range} tick={tick} theme={theme} />}
+      {host.local_checks.length > 0 && <LocalChecks list={host.local_checks} />}
       <RecentLogs hostId={id} refreshKey={tick} />
       <Filesystems list={host.filesystems} />
       <Processes list={host.processes} at={host.processes_at} />
@@ -210,6 +213,75 @@ function Processes({ list, at }) {
           </tbody>
         </table>
       )}
+    </div>
+  );
+}
+
+const stateBadge = { running: 'good', restarting: 'warning', paused: 'unknown', exited: 'unknown', created: 'unknown', dead: 'critical' };
+
+// Containers: the agent's Docker snapshot plus CPU/memory charts of the
+// busiest containers (top 8, so each line keeps a distinct colour).
+function Containers({ list, hostId, range, tick, theme }) {
+  const charts = useMemo(() => {
+    const h = `host_id="${hostId}"`;
+    return [
+      { title: 'Container CPU', subtitle: 'top 8, % of one core', unit: 'percent',
+        queries: [{ query: `topk(8, avg_over_time(container_cpu_percent{${h}}[$window]))`, label: (l) => l.container }] },
+      { title: 'Container memory', subtitle: 'top 8', unit: 'bytes',
+        queries: [{ query: `topk(8, avg_over_time(container_memory_used_bytes{${h}}[$window]))`, label: (l) => l.container }] },
+    ];
+  }, [hostId]);
+  const running = list.filter((c) => c.state === 'running').length;
+  return (
+    <>
+      <div class="charts">{charts.map((c) => <Chart key={c.title} {...c} range={range} refreshKey={tick} theme={theme} />)}</div>
+      <div class="card table-card">
+        <h2>Containers <span class="muted small" style="font-weight:400">{running} running of {list.length}</span></h2>
+        {list.length === 0 ? <div class="empty muted">Docker is running but there are no containers.</div> : (
+          <table>
+            <thead><tr><th>Name</th><th>State</th><th>Image</th><th class="r">CPU</th><th class="r">Memory</th><th class="r">Restarts</th><th class="r">Up</th></tr></thead>
+            <tbody>
+              {list.map((c) => (
+                <tr>
+                  <td>{c.name}{c.service !== c.name && <span class="tag">{c.service}</span>}</td>
+                  <td>
+                    <Badge kind={c.health === 'unhealthy' ? 'critical' : stateBadge[c.state] || 'unknown'}>{c.state}{c.health ? ` · ${c.health}` : ''}</Badge>
+                  </td>
+                  <td class="muted mono">{c.image}</td>
+                  <td class="r">{c.state === 'running' ? fmtPercent(c.cpu_percent) : '–'}</td>
+                  <td class="r">{c.mem_bytes ? `${fmtBytes(c.mem_bytes)}${c.mem_limit_bytes && c.mem_limit_bytes < 1e15 ? ` / ${fmtBytes(c.mem_limit_bytes)}` : ''}` : '–'}</td>
+                  <td class="r">{c.restart_count > 0 ? <b class={c.restart_count > 3 ? 'text-critical' : ''}>{c.restart_count}</b> : 0}</td>
+                  <td class="r muted">{c.started_at && c.state === 'running' ? fmtDuration((Date.now() - new Date(c.started_at)) / 1000) : '–'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </>
+  );
+}
+
+// LocalChecks: checks the agent runs on this host (agent config `checks:`).
+function LocalChecks({ list }) {
+  return (
+    <div class="card table-card">
+      <h2>Local checks <span class="muted small" style="font-weight:400">run by the agent on this host</span></h2>
+      <table>
+        <thead><tr><th>Status</th><th>Name</th><th>Target</th><th class="r">Response</th><th>Checked</th><th>Error</th></tr></thead>
+        <tbody>
+          {list.map((c) => (
+            <tr>
+              <td><Badge kind={c.ok ? 'good' : 'critical'}>{c.ok ? 'Up' : 'Down'}</Badge></td>
+              <td>{c.name}</td>
+              <td class="muted mono">{c.kind.toUpperCase()} {c.target}</td>
+              <td class="r">{fmtMs(c.duration_ms / 1000)}</td>
+              <td class="muted">{fmtAgo(c.at)}</td>
+              <td class="muted">{c.error}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

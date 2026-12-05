@@ -1,6 +1,6 @@
 # Ulmetry
 
-A fast, self-hosted monitoring platform: host metrics, logs, uptime checks and alerts today; APM traces in a later milestone. Two static Go binaries, with no external database. The design lives in [`docs/PLAN.md`](docs/PLAN.md) and the progress log in [`docs/CHANGELOG.md`](docs/CHANGELOG.md).
+A fast, self-hosted monitoring platform: host and container metrics, logs, access-log APM, uptime checks and alerts today; OpenTelemetry traces in the next milestone. Two static Go binaries, with no external database. The design lives in [`docs/PLAN.md`](docs/PLAN.md) and the progress log in [`docs/CHANGELOG.md`](docs/CHANGELOG.md).
 
 ## Quick start (local development on Windows + WSL2)
 
@@ -53,6 +53,36 @@ logs:
 ```
 
 The agent keeps read positions and its offline buffer in `state_dir` (default `/var/lib/ulmetry-agent`). Files that already exist when the agent starts are tailed from the end; files that appear later are read from the start.
+
+### APM from access logs, containers and local checks
+
+**APM** needs no code changes in your apps. Every access-log line the agent ships with `parser: access` (Nginx, OpenLiteSpeed, Apache combined format) also becomes request metrics per service and route: requests per minute, 5xx and 4xx rates, and p50/p95/p99 latency. For latency, add the request time to the log format (Nginx: `$request_time` at the end of `log_format`). The **APM** page lists services, then endpoints sorted by total time spent, then charts per endpoint. URLs are grouped automatically (`/post/123` → `/post/:id`, static files → `(static)`). You can add your own patterns:
+
+```yaml
+apm:
+  routes:
+    - match: /product/*        # * = one path segment, /** = the rest
+      name: /product/:slug
+  ignore: [/health, /wp-admin/**]
+  static_assets: group         # or ignore
+```
+
+**Containers.** When the agent can reach `/var/run/docker.sock`, the host page shows every container (state, health, CPU, memory, restarts) with CPU and memory charts. In WSL this needs Docker Desktop's "WSL integration" switched on for your distro.
+
+**Local checks** run on the agent's own host, for services the server can't reach:
+
+```yaml
+checks:
+  - name: mysql
+    type: tcp
+    target: 127.0.0.1:3306
+  - name: app-health
+    type: http
+    target: http://127.0.0.1:8000/health
+    keyword: ok
+```
+
+The host page shows the results. To alert on them, add a metric rule on **Local check up (1 = up)** `< 1`. Two more default rules are added to every organisation: **Container restarting** (more than 3 restarts in 10 min) and **High error rate** (more than 5% 5xx for 5 min, ignoring services below 0.1 req/s).
 
 ### Uptime checks and alerts
 

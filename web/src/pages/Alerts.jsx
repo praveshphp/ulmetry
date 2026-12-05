@@ -78,17 +78,33 @@ function Active() {
 const KINDS = [
   { value: 'metric', label: 'Metric threshold' }, { value: 'host_down', label: 'Host down' },
   { value: 'log', label: 'Log match' }, { value: 'uptime', label: 'Uptime check down' }, { value: 'tls', label: 'TLS certificate expiry' },
+  { value: 'apm', label: 'APM (errors / latency)' }, { value: 'container', label: 'Container' },
 ];
+const APM_METRICS = { error_rate: 'Error rate (5xx %)', p95: 'p95 latency', p99: 'p99 latency', p50: 'Median latency', rps: 'Requests per second' };
 const METRICS = [
   ['system_cpu_usage_percent', 'CPU usage %'], ['system_memory_used_percent', 'Memory used %'],
   ['system_filesystem_used_percent', 'Disk used % (per mount)'], ['system_swap_used_percent', 'Swap used %'],
   ['system_load1', 'Load (1 min)'], ['system_disk_busy_percent', 'Disk busy %'],
   ['system_network_receive_bytes_per_second', 'Network in (bytes/s)'], ['system_network_transmit_bytes_per_second', 'Network out (bytes/s)'],
+  ['agent_check_up', 'Local check up (1 = up)'], ['container_memory_used_bytes', 'Container memory (bytes)'],
 ];
 const defaultConfig = {
   metric: { metric: 'system_cpu_usage_percent', op: '>', threshold: 90 },
   host_down: { minutes: 2 }, log: { text: '', threshold: 10, window_seconds: 300 }, uptime: {}, tls: { days: 14 },
+  apm: { metric: 'error_rate', op: '>', threshold: 5, min_rps: 0.1 },
+  container: { metric: 'restarts', threshold: 3, window_minutes: 10 },
 };
+
+function describeAPM(c) {
+  const unit = c.metric === 'error_rate' ? '%' : c.metric === 'rps' ? ' req/s' : ' ms';
+  const where = c.route ? `${c.service || 'any service'} ${c.method || ''} ${c.route}` : c.service || 'any service';
+  return `${APM_METRICS[c.metric] || c.metric} ${c.op} ${c.threshold}${unit} on ${where}`;
+}
+
+function describeContainer(c) {
+  if (c.metric === 'restarts') return `more than ${c.threshold ?? 3} restarts in ${c.window_minutes || 10} min`;
+  return c.metric === 'unhealthy' ? 'health check failing' : 'container not running';
+}
 
 function describeRule(r, lookups) {
   const c = r.config || {};
@@ -100,6 +116,8 @@ function describeRule(r, lookups) {
     case 'log': return `more than ${c.threshold} lines${c.text ? ` matching “${c.text}”` : ''} in ${Math.round((c.window_seconds || 300) / 60)} min`;
     case 'uptime': return c.check_ids?.length ? `${c.check_ids.length} checks` : 'any check';
     case 'tls': return `expires within ${c.days} days`;
+    case 'apm': return describeAPM(c);
+    case 'container': return describeContainer(c);
   }
   return '';
 }
@@ -184,6 +202,24 @@ function RuleEditor({ rule, lookups, onDone }) {
           <Num label="Within (minutes)" value={Math.round((cfg.window_seconds || 300) / 60)} onInput={(v) => setCfg('window_seconds')(Number(v) * 60)} min="1" max="60" />
         </>}
         {f.kind === 'tls' && <Num label="Expires within (days)" value={cfg.days} onInput={setCfg('days')} min="1" max="365" />}
+        {f.kind === 'apm' && <>
+          <Select label="Measure" value={cfg.metric} onChange={setCfg('metric')} options={Object.entries(APM_METRICS).map(([v, l]) => ({ value: v, label: l }))} />
+          <Select label="Condition" value={cfg.op} onChange={setCfg('op')} options={['>', '>=', '<', '<='].map((o) => ({ value: o, label: o }))} />
+          <Num label={cfg.metric === 'error_rate' ? 'Threshold (%)' : cfg.metric === 'rps' ? 'Threshold (req/s)' : 'Threshold (ms)'} value={cfg.threshold} onInput={setCfg('threshold')} step="any" />
+          <Text label="Service (optional)" value={cfg.service || ''} onInput={setCfg('service')} placeholder="any service" />
+          <Text label="Route (optional)" value={cfg.route || ''} onInput={setCfg('route')} placeholder="/checkout" hint="as shown on the APM page" />
+          <Num label="Ignore below (req/s)" value={cfg.min_rps ?? 0.05} onInput={setCfg('min_rps')} step="any" min="0" hint="so quiet endpoints can't trigger it" />
+        </>}
+        {f.kind === 'container' && <>
+          <Select label="When" value={cfg.metric} onChange={setCfg('metric')} options={[
+            { value: 'restarts', label: 'Restarting too often' }, { value: 'unhealthy', label: 'Health check failing' }, { value: 'not_running', label: 'Not running' }]} />
+          {cfg.metric === 'restarts' && <>
+            <Num label="More than (restarts)" value={cfg.threshold ?? 3} onInput={setCfg('threshold')} min="0" />
+            <Num label="Within (minutes)" value={cfg.window_minutes || 10} onInput={setCfg('window_minutes')} min="1" />
+          </>}
+          <Text label="Container name (optional)" value={cfg.container || ''} onInput={setCfg('container')} placeholder="any container" />
+          <Select label="Host" value={String(cfg.host_id || 0)} onChange={(v) => setCfg('host_id')(Number(v) || undefined)} options={hostOptions} />
+        </>}
         {(f.kind === 'uptime' || f.kind === 'tls') && lookups.checks.length > 0 && (
           <div class="field wide">
             <span class="field-label">Checks (none selected = all)</span>

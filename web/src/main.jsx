@@ -6,6 +6,7 @@ import { Host } from './pages/Host.jsx';
 import { Login } from './pages/Login.jsx';
 import { Logs } from './pages/Logs.jsx';
 import { Alerts } from './pages/Alerts.jsx';
+import { APM } from './pages/APM.jsx';
 import { CheckDetail } from './pages/CheckDetail.jsx';
 import { StatusPublic } from './pages/StatusPublic.jsx';
 import { Uptime } from './pages/Uptime.jsx';
@@ -63,10 +64,12 @@ function App() {
 
   const hostMatch = path.match(/^\/hosts\/(\d+)$/);
   const checkMatch = path.match(/^\/uptime\/(\d+)$/);
-  const section = path.startsWith('/logs') ? 'logs' : path.startsWith('/uptime') ? 'uptime' : path.startsWith('/alerts') ? 'alerts' : 'hosts';
+  const apmMatch = path.match(/^\/apm(?:\/(.+))?$/);
+  const section = path.startsWith('/logs') ? 'logs' : path.startsWith('/uptime') ? 'uptime' : path.startsWith('/alerts') ? 'alerts' : apmMatch ? 'apm' : 'hosts';
   let page;
   if (hostMatch) page = <Host id={hostMatch[1]} theme={theme} onUnauthorized={loggedOut} />;
   else if (checkMatch) page = <CheckDetail id={checkMatch[1]} theme={theme} onUnauthorized={loggedOut} />;
+  else if (apmMatch) page = <APM service={apmMatch[1]} theme={theme} onUnauthorized={loggedOut} />;
   else if (section === 'logs') page = <Logs onUnauthorized={loggedOut} />;
   else if (section === 'uptime') page = <Uptime onUnauthorized={loggedOut} />;
   else if (section === 'alerts') page = <Alerts onUnauthorized={loggedOut} />;
@@ -82,7 +85,7 @@ function App() {
       <header class="topbar">
         <Link href="/" class="brand"><Logo /> Ulmetry</Link>
         <nav>
-          {[['/', 'hosts', 'Hosts'], ['/logs', 'logs', 'Logs'], ['/uptime', 'uptime', 'Uptime'], ['/alerts', 'alerts', 'Alerts']].map(([href, key, label]) => (
+          {[['/', 'hosts', 'Hosts'], ['/logs', 'logs', 'Logs'], ['/apm', 'apm', 'APM'], ['/uptime', 'uptime', 'Uptime'], ['/alerts', 'alerts', 'Alerts']].map(([href, key, label]) => (
             <Link href={href} class={section === key ? 'active' : ''} aria-current={section === key ? 'page' : undefined}>{label}</Link>
           ))}
         </nav>

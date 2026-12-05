@@ -36,3 +36,21 @@ logs:
   docker:
     # enabled: true   # default: on when the socket exists
     socket: /var/run/docker.sock
+
+# APM from access logs is on by default. Optional route rules:
+# apm:
+#   routes:
+#     - match: /product/*
+#       name: /product/:slug
+#   ignore: [/health]
+#   static_assets: group   # or ignore
+
+# Checks run from this host (for services the server can't reach):
+# checks:
+#   - name: mysql
+#     type: tcp
+#     target: 127.0.0.1:3306
+#   - name: app-health
+#     type: http
+#     target: http://127.0.0.1:8000/health
+#     keyword: ok
