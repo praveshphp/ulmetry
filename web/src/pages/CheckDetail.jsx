@@ -33,6 +33,9 @@ export function CheckDetail({ id, theme, onUnauthorized }) {
   const queries = useMemo(() => [
     { query: `avg_over_time(uptime_response_seconds{check_id="${id}"}[$window])`, label: () => 'response time' },
   ], [id]);
+  const regionQueries = useMemo(() => [
+    { query: `avg_over_time(uptime_region_response_seconds{check_id="${id}"}[$window])`, label: (l) => l.region || 'region' },
+  ], [id]);
 
   if (error && !data) return <div class="card empty">Couldn’t load check: {error} · <Link href="/uptime">Back</Link></div>;
   if (!data) return <div class="muted">Loading…</div>;
@@ -68,6 +71,12 @@ export function CheckDetail({ id, theme, onUnauthorized }) {
       <div class="charts one">
         <Chart title="Response time" subtitle="incl. DNS, connect and TLS" unit="seconds" queries={queries} range={r} refreshKey={tick} theme={theme} />
       </div>
+      {c.regions && <Regions regions={c.regions} interval={c.interval_seconds} />}
+      {c.regions && (
+        <div class="charts one">
+          <Chart title="Response time by region" unit="seconds" queries={regionQueries} range={r} refreshKey={tick} theme={theme} />
+        </div>
+      )}
 
       <div class="card table-card">
         <h2>Incidents</h2>
@@ -88,6 +97,35 @@ export function CheckDetail({ id, theme, onUnauthorized }) {
         )}
       </div>
     </>
+  );
+}
+
+// Regions lists each region's latest result. A check is down only when at
+// least two regions fail; results older than three intervals don't vote.
+function Regions({ regions, interval }) {
+  const staleAfter = (3 * Math.max(interval, 10) + 30) * 1000;
+  return (
+    <div class="card table-card">
+      <h2>Regions</h2>
+      <table class="data-table">
+        <thead><tr><th>Region</th><th>Result</th><th class="r">Response</th><th>Checked</th><th>Error</th></tr></thead>
+        <tbody>
+          {regions.map((g) => {
+            const stale = Date.now() - new Date(g.at).getTime() > staleAfter;
+            return (
+              <tr>
+                <td><b>{g.region}</b></td>
+                <td>{stale ? <Badge kind="unknown">No recent result</Badge> : g.ok ? <Badge kind="good">Up</Badge> : <Badge kind="critical">Failing</Badge>}</td>
+                <td class="r num">{fmtMs(g.duration_ms / 1000)}{g.status_code ? <span class="muted small"> · {g.status_code}</span> : null}</td>
+                <td class="muted">{fmtAgo(g.at)}</td>
+                <td class="muted small">{g.error || '–'}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <p class="muted small">The check counts as down only when at least two regions see it fail (or every region, while fewer than two report).</p>
+    </div>
   );
 }
 

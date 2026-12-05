@@ -3,10 +3,14 @@
 import { useEffect, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { Badge } from '../components/Form.jsx';
+import { LegalLinks, useLegal } from './Legal.jsx';
 
 const label = { up: ['good', 'Operational'], down: ['critical', 'Down'], unknown: ['unknown', 'Checking…'], paused: ['unknown', 'Paused'] };
 
-export function StatusPublic({ slug }) {
+// ownDomain: served on a status domain, where only this page exists, so
+// the legal links (served by the app) are left out.
+export function StatusPublic({ slug, ownDomain }) {
+  const legal = useLegal(ownDomain);
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   useEffect(() => {
@@ -37,6 +41,7 @@ export function StatusPublic({ slug }) {
         </table>
       </div>
       <p class="muted small">Updated {new Date(data.updated_at).toLocaleTimeString()} · refreshes every minute · Powered by Ulmetry</p>
+      {!ownDomain && <LegalLinks versions={legal} external />}
     </main>
   );
 }

@@ -6,10 +6,12 @@ import { useEffect, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { Logo } from '../components/Logo.jsx';
 import { Link, navigate } from '../router.jsx';
+import { LegalLinks, useLegal } from './Legal.jsx';
 
 const hashToken = () => decodeURIComponent(location.hash.slice(1));
 
 function Card({ title, sub, children, onSubmit }) {
+  const legal = useLegal();
   return (
     <div class="login-wrap">
       <form class="card login" onSubmit={(e) => { e.preventDefault(); onSubmit?.(); }}>
@@ -18,6 +20,19 @@ function Card({ title, sub, children, onSubmit }) {
         {sub && <p>{sub}</p>}
         {children}
       </form>
+      <LegalLinks versions={legal} />
+    </div>
+  );
+}
+
+// Terms is the "I accept" checkbox, shown once terms are published.
+function Terms({ versions, checked, onChange }) {
+  if (!versions.terms) return null;
+  return (
+    <div class="check-row terms-row">
+      <input id="terms" type="checkbox" required checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <label for="terms">I accept the <a href="/legal/terms" target="_blank" rel="noopener">terms of service</a>
+        {versions.privacy ? <> and have read the <a href="/legal/privacy" target="_blank" rel="noopener">privacy policy</a></> : null}</label>
     </div>
   );
 }
@@ -99,11 +114,13 @@ export function Login({ onLogin }) {
 
 export function Signup({ onLogin }) {
   const [form, setForm] = useState({ email: '', password: '', org: '' });
+  const legal = useLegal();
+  const [accepted, setAccepted] = useState(false);
   const [sent, setSent] = useState(null);
   const [busy, error, run] = useSubmit();
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
   const submit = () => run(async () => {
-    const res = await api.signup(form.email, form.password, form.org);
+    const res = await api.signup(form.email, form.password, form.org, accepted);
     if (res.verify) setSent(res.email);
     else { onLogin(res); navigate('/welcome'); }
   });
@@ -119,6 +136,7 @@ export function Signup({ onLogin }) {
       <Input id="email" label="Work email" type="email" autocomplete="username" required value={form.email} onInput={set('email')} autofocus />
       <Input id="password" label="Password (8+ characters)" type="password" autocomplete="new-password" minLength={8} required value={form.password} onInput={set('password')} />
       <Input id="org" label="Organisation or team name" autocomplete="organization" value={form.org} onInput={set('org')} placeholder="Acme Inc." />
+      <Terms versions={legal} checked={accepted} onChange={setAccepted} />
       <button class="btn primary" type="submit" disabled={busy}>{busy ? 'Creating…' : 'Create account'}</button>
       <Err error={error} />
       <p class="alt">Already have an account? <Link href="/">Sign in</Link></p>
@@ -188,10 +206,12 @@ export function Invite({ onLogin }) {
   const token = hashToken();
   const [inv, setInv] = useState(null);
   const [password, setPassword] = useState('');
+  const legal = useLegal();
+  const [accepted, setAccepted] = useState(false);
   const [busy, error, run, setError] = useSubmit();
   useEffect(() => { api.showInvite(token).then(setInv).catch(setError); }, []);
   const submit = () => run(async () => {
-    const res = await api.acceptInvite(token, password);
+    const res = await api.acceptInvite(token, password, accepted);
     if (res.login) { navigate('/'); location.reload(); return; } // 2FA: sign in normally
     onLogin(await api.me());
     navigate('/');
@@ -202,6 +222,7 @@ export function Invite({ onLogin }) {
       <Input id="password" label={inv.has_account ? `Your password for ${inv.email}` : 'Choose a password (8+ characters)'}
         type="password" autocomplete={inv.has_account ? 'current-password' : 'new-password'} minLength={inv.has_account ? undefined : 8}
         required value={password} onInput={(e) => setPassword(e.target.value)} autofocus />
+      {!inv.has_account && <Terms versions={legal} checked={accepted} onChange={setAccepted} />}
       <button class="btn primary" type="submit" disabled={busy}>{busy ? 'Joining…' : inv.has_account ? 'Accept invitation' : 'Create account and join'}</button>
       <Err error={error} />
     </Card>

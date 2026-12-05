@@ -7,9 +7,10 @@ import { Badge } from '../components/Form.jsx';
 import { fmtBytes, fmtDateTime } from '../format.js';
 import { navigate } from '../router.jsx';
 import { Server } from './Server.jsx';
+import { AdminLaunch, AdminLegal, AdminProbes } from './AdminLaunch.jsx';
 
 export function Admin({ me, tab = 'orgs', onUnauthorized }) {
-  const tabs = [['orgs', 'Organisations'], ['plans', 'Plans'], ['users', 'Users'], ['server', 'Server']];
+  const tabs = [['orgs', 'Organisations'], ['plans', 'Plans'], ['users', 'Users'], ['probes', 'Probes'], ['legal', 'Legal'], ['launch', 'Launch'], ['server', 'Server']];
   return (
     <>
       <div class="page-head"><h1>Admin</h1><span class="muted small">Everything on this server</span></div>
@@ -21,6 +22,9 @@ export function Admin({ me, tab = 'orgs', onUnauthorized }) {
       {tab === 'orgs' && <Orgs onUnauthorized={onUnauthorized} />}
       {tab === 'plans' && <Plans onUnauthorized={onUnauthorized} />}
       {tab === 'users' && <Users me={me} onUnauthorized={onUnauthorized} />}
+      {tab === 'probes' && <AdminProbes onUnauthorized={onUnauthorized} />}
+      {tab === 'legal' && <AdminLegal onUnauthorized={onUnauthorized} />}
+      {tab === 'launch' && <AdminLaunch onUnauthorized={onUnauthorized} />}
       {tab === 'server' && <Server onUnauthorized={onUnauthorized} embedded />}
     </>
   );
@@ -136,6 +140,7 @@ const GB = 1024 ** 3;
 const emptyPlan = {
   id: 0, name: '', max_hosts: 0, samples_per_sec: 0, log_bytes_per_day: 0, spans_per_day: 0, max_checks: 0, min_check_seconds: 0, trial_days: 0, default: false,
   currency: 'usd', price_monthly: 0, price_per_host: 0, included_hosts: 0, price_per_log_gb: 0, included_log_gb: 0, price_per_million_spans: 0, included_million_spans: 0,
+  metric_days: 0, log_days: 0, trace_days: 0,
 };
 const PRICE_FIELDS = ['price_monthly', 'price_per_host', 'price_per_log_gb', 'price_per_million_spans'];
 const money = (cents, cur = 'usd') => (cents / 100).toLocaleString(undefined, { style: 'currency', currency: cur.toUpperCase() });
@@ -150,6 +155,7 @@ const unlimited = (v, fmt = (x) => x.toLocaleString()) => (v ? fmt(v) : '∞');
 function Plans({ onUnauthorized }) {
   const [plans, setPlans] = useState(null);
   const [error, setError] = useState(null);
+  const [trial, setTrial] = useState(null); // plan being switched to a trial
   const [edit, setEdit] = useState(null);
   const load = () => api.superPlans().then((r) => { setPlans(r.plans); setError(null); })
     .catch((e) => (e.message === 'not logged in' ? onUnauthorized() : setError(e.message)));
@@ -163,7 +169,7 @@ function Plans({ onUnauthorized }) {
         <div class="panel-head"><h2>Plans</h2><button class="btn primary" onClick={() => setEdit({ ...emptyPlan })}>New plan</button></div>
         {plans.length === 0 ? <p class="muted">No plans yet: every organisation runs without limits. Create one and make it the default to apply limits to new and existing organisations.</p> : (
           <table class="data-table">
-            <thead><tr><th>Plan</th><th class="r">Hosts</th><th class="r">Samples/s</th><th class="r">Logs/day</th><th class="r">Spans/day</th><th class="r">Checks</th><th class="r">Min interval</th><th class="r">Trial</th><th>Price</th><th class="r">Orgs</th><th /></tr></thead>
+            <thead><tr><th>Plan</th><th class="r">Hosts</th><th class="r">Samples/s</th><th class="r">Logs/day</th><th class="r">Spans/day</th><th class="r">Checks</th><th class="r">Min interval</th><th class="r">Trial</th><th>Kept (metrics/logs/traces)</th><th>Price</th><th class="r">Orgs</th><th /></tr></thead>
             <tbody>
               {plans.map((p) => (
                 <tr>
@@ -175,10 +181,12 @@ function Plans({ onUnauthorized }) {
                   <td class="r num">{unlimited(p.max_checks)}</td>
                   <td class="r num">{p.min_check_seconds ? `${p.min_check_seconds} s` : '–'}</td>
                   <td class="r num">{p.trial_days ? `${p.trial_days} d` : '–'}</td>
+                  <td class="small num">{[p.metric_days, p.log_days, p.trace_days].map((d) => (d ? `${d} d` : 'max')).join(' / ')}</td>
                   <td class="small">{priceSummary(p)}</td>
                   <td class="r num">{p.orgs}</td>
                   <td class="r">
                     <button class="btn ghost" onClick={() => setEdit({ ...p })}>Edit</button>
+                    {!priceSummary(p).startsWith('Free') ? null : <button class="btn ghost" onClick={() => setTrial(p)}>Make it a trial…</button>}
                     <button class="btn ghost" disabled={p.orgs > 0} title={p.orgs > 0 ? 'Move its organisations first' : undefined}
                       onClick={() => act(() => api.superDeletePlan(p.id), `${p.name} deleted.`)}>Delete</button>
                   </td>
@@ -188,6 +196,9 @@ function Plans({ onUnauthorized }) {
           </table>
         )}
       </div>
+      {trial && <TrialSwitch plan={trial} onCancel={() => setTrial(null)}
+        onDone={(body) => act(async () => { const r = await api.superTrialSwitch(trial.id, body); setTrial(null); return r; },
+          (r) => `${trial.name} is now a ${body.trial_days}-day trial. ${r.orgs} existing organisation${r.orgs === 1 ? '' : 's'} got a trial ending ${fmtDateTime(r.trial_ends_at)}.`)} />}
       {edit && <PlanEditor plan={edit} onCancel={() => setEdit(null)}
         onSave={(p) => act(async () => { const r = await api.superSavePlan(p); setEdit(null); return r; }, (r) => r?.warning || `${p.name} saved.`)} />}
     </>
@@ -224,6 +235,12 @@ function PlanEditor({ plan, onSave, onCancel }) {
         {field('max_checks', 'Uptime checks')}
         {field('min_check_seconds', 'Shortest check interval (s)')}
         {field('trial_days', 'Trial days', 'used for new organisations when this is the default plan; data stops when it ends')}
+      </div>
+      <h3>Retention <span class="muted small">(days; 0 = as long as the server keeps data)</span></h3>
+      <div class="form-grid">
+        {field('metric_days', 'Metrics', 'raw data and rollups')}
+        {field('log_days', 'Logs')}
+        {field('trace_days', 'Traces')}
       </div>
       <h3>Prices <span class="muted small">(all 0 = a free plan; with a price, owners can buy it under Settings → Billing)</span></h3>
       <div class="form-grid">
@@ -299,5 +316,30 @@ function DeleteUser({ email, onDelete }) {
       <button class="btn danger" onClick={() => { setAsking(false); onDelete(); }}>Yes</button>
       <button class="btn ghost" onClick={() => setAsking(false)}>No</button>
     </span>
+  );
+}
+
+// TrialSwitch turns a free plan into a trial (public launch): new
+// organisations get the trial length, existing ones a notice period.
+function TrialSwitch({ plan, onDone, onCancel }) {
+  const [f, setF] = useState({ trial_days: 30, notice_days: 30, offer: '' });
+  const n = (k) => (e) => setF({ ...f, [k]: Number(e.target.value) });
+  return (
+    <form class="card editor" onSubmit={(e) => { e.preventDefault(); onDone(f); }}>
+      <h2>Make {plan.name} a trial</h2>
+      <p class="muted small">
+        New organisations on {plan.name} get a trial of the length below. The {plan.orgs} organisation{plan.orgs === 1 ? '' : 's'} already
+        on it without a subscription get a trial ending after the notice period. They see a banner with your offer, and owners get
+        reminder emails 30, 7 and 1 days before the end (with SMTP set). When a trial ends, new data is no longer accepted until
+        the organisation chooses a paid plan. Organisations that already have a trial keep it.
+      </p>
+      <div class="form-grid">
+        <label>Trial for new organisations (days)<input type="number" min="1" max="365" required value={f.trial_days} onInput={n('trial_days')} /></label>
+        <label>Notice for existing organisations (days)<input type="number" min="1" max="365" required value={f.notice_days} onInput={n('notice_days')} /></label>
+      </div>
+      <label class="field-label" for="offer">Upgrade offer (optional, shown in the banner and emails)</label>
+      <input id="offer" class="input" maxLength={300} placeholder="e.g. Use code LAUNCH20 for 20% off your first 3 months." value={f.offer} onInput={(e) => setF({ ...f, offer: e.target.value })} />
+      <div class="form-actions"><button class="btn primary" type="submit">Make it a trial</button><button class="btn ghost" type="button" onClick={onCancel}>Cancel</button></div>
+    </form>
   );
 }

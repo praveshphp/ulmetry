@@ -126,6 +126,9 @@ type checkJSON struct {
 	DownSince       *time.Time `json:"down_since"`
 	Uptime24h       float64    `json:"uptime_24h"`
 	Uptime30d       float64    `json:"uptime_30d"`
+	// Regions: the latest result from each region (this server and remote
+	// probes). Only set when probes in other regions report.
+	Regions []uptime.RegionResult `json:"regions,omitempty"`
 }
 
 func timePtr(t time.Time) *time.Time {
@@ -150,6 +153,9 @@ func (a *API) toCheckJSON(ctx context.Context, c sqlstore.Check, st uptime.State
 		j.LastAt, j.LastError, j.StatusCode = timePtr(st.LastAt), st.LastError, st.StatusCode
 		j.LastDurationMs = float64(st.LastDuration.Microseconds()) / 1000
 		j.TLSExpiry, j.DownSince = timePtr(st.TLSExpiry), timePtr(st.DownSince)
+		if len(st.Regions) > 1 {
+			j.Regions = st.Regions
+		}
 	}
 	now := a.now()
 	if inc, err := a.store.IncidentsSince(ctx, c.OrgID, c.ID, now.Add(-30*24*time.Hour)); err == nil {

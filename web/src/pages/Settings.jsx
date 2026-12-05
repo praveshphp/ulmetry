@@ -155,8 +155,92 @@ function OrgTab({ me, onMe, onUnauthorized }) {
           </table>
         )}
       </div>
+      <Retention ret={org.retention} />
+      <Scrubbing flags={org.scrub} owner={owner} onSave={(scrub) => save({ scrub })} />
       {me.can_create_orgs && <NewOrg onMe={onMe} />}
+      {owner && <DeleteOrg org={org} />}
     </>
+  );
+}
+
+// Retention shows how long this org's data is kept (server limits capped
+// by the plan).
+function Retention({ ret }) {
+  if (!ret) return null;
+  const d = (n) => (n >= 365 ? `${Math.round(n / 365 * 10) / 10} year${n >= 730 ? 's' : ''}` : `${Math.round(n * 10) / 10} day${n === 1 ? '' : 's'}`);
+  return (
+    <div class="card editor">
+      <h2>Data retention</h2>
+      <table class="data-table">
+        <tbody>
+          <tr><td>Metrics</td><td>{d(ret.metrics_days)}{ret.metrics_raw_days < ret.metrics_days && <span class="muted small"> (full 10-second detail for {d(ret.metrics_raw_days)}, then 1-minute and 1-hour averages)</span>}</td></tr>
+          <tr><td>Logs</td><td>{d(ret.logs_days)}</td></tr>
+          <tr><td>Traces</td><td>{d(ret.traces_days)}</td></tr>
+        </tbody>
+      </table>
+      <p class="muted small">Older data is deleted automatically, within about an hour. Set by your plan.</p>
+    </div>
+  );
+}
+
+// Scrub flags (internal/scrub).
+const SCRUB = [
+  [1, 'Email addresses', 'name@example.com → [email]'],
+  [2, 'IP addresses', '203.0.113.7, 2001:db8::1 → [ip]'],
+  [4, 'Tokens and keys', 'Bearer and Basic credentials, JWTs, API keys (Stripe, GitHub, AWS…), password=… and api_key=… values, long hex secrets → [token]'],
+  [8, 'Card numbers', 'payment card numbers (checksum-verified) → [card]'],
+];
+
+function Scrubbing({ flags, owner, onSave }) {
+  return (
+    <div class="card editor">
+      <h2>Log scrubbing</h2>
+      <p class="muted small">Removes personal data and secrets from log lines and trace attributes as they arrive, before anything is stored. Data already stored is not changed. Trace IDs, span IDs and routes are never scrubbed.</p>
+      <div class="scrub-list">
+        {SCRUB.map(([bit, label, hint]) => (
+          <div class="check-row">
+            <input id={`scrub${bit}`} type="checkbox" checked={(flags & bit) !== 0} disabled={!owner}
+              onChange={(e) => onSave(e.target.checked ? flags | bit : flags & ~bit)} />
+            <label for={`scrub${bit}`}>{label} <span class="muted small">{hint}</span></label>
+          </div>
+        ))}
+      </div>
+      {!owner && <p class="muted small">Only owners can change this.</p>}
+    </div>
+  );
+}
+
+// DeleteOrg deletes the open organisation and all its data (owners only).
+function DeleteOrg({ org }) {
+  const [open, setOpen] = useState(false);
+  const [f, setF] = useState({ confirm: '', password: '' });
+  const [error, setError] = useState(null);
+  const submit = async (e) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      await api.deleteOrg(f.confirm, f.password);
+      location.href = '/'; // reload: the org is gone
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+  return (
+    <div class="card editor danger-zone">
+      <h2>Delete this organisation</h2>
+      <p class="muted small">Deletes {org.name}, its members' access, keys, checks, alerts, dashboards and all its metrics, logs and traces. This can't be undone. Cancel any subscription under Billing first.</p>
+      {!open ? <button class="btn ghost" onClick={() => setOpen(true)}>Delete organisation…</button> : (
+        <form class="form-grid narrow" onSubmit={submit}>
+          <label>Type <code>{org.slug}</code> to confirm<input value={f.confirm} onInput={(e) => setF({ ...f, confirm: e.target.value })} required /></label>
+          <label>Your password<input type="password" autocomplete="current-password" value={f.password} onInput={(e) => setF({ ...f, password: e.target.value })} required /></label>
+          <div class="form-actions">
+            <button class="btn danger" type="submit" disabled={f.confirm !== org.slug || !f.password}>Delete {org.name} for good</button>
+            <button class="btn ghost" type="button" onClick={() => setOpen(false)}>Cancel</button>
+          </div>
+          {error && <div class="error" role="alert">{error}</div>}
+        </form>
+      )}
+    </div>
   );
 }
 
@@ -369,7 +453,43 @@ function AccountTab({ me, onMe }) {
         <PasswordForm />
       </div>
       <TwoFactor me={me} onMe={onMe} />
+      <DeleteAccount me={me} />
     </>
+  );
+}
+
+// DeleteAccount deletes the user's own login. Organisations where they are
+// the only member go with it; the server refuses while they are the last
+// owner of an organisation that has other members.
+function DeleteAccount({ me }) {
+  const [open, setOpen] = useState(false);
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState(null);
+  const submit = async (e) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      await api.deleteAccount(password);
+      location.href = '/';
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+  return (
+    <div class="card editor danger-zone">
+      <h2>Delete my account</h2>
+      <p class="muted small">Deletes the login {me.user.email}. Organisations where you are the only member are deleted with all their data; in the others you simply stop being a member. This can't be undone.</p>
+      {!open ? <button class="btn ghost" onClick={() => setOpen(true)}>Delete my account…</button> : (
+        <form class="form-grid narrow" onSubmit={submit}>
+          <label>Your password<input type="password" autocomplete="current-password" value={password} onInput={(e) => setPassword(e.target.value)} required /></label>
+          <div class="form-actions">
+            <button class="btn danger" type="submit" disabled={!password}>Delete my account for good</button>
+            <button class="btn ghost" type="button" onClick={() => setOpen(false)}>Cancel</button>
+          </div>
+          {error && <div class="error" role="alert">{error}</div>}
+        </form>
+      )}
+    </div>
   );
 }
 

@@ -16,6 +16,7 @@ import { Admin } from './pages/Admin.jsx';
 import { Settings } from './pages/Settings.jsx';
 import { Setup } from './pages/Setup.jsx';
 import { Welcome } from './pages/Welcome.jsx';
+import { LegalPage } from './pages/Legal.jsx';
 import { Trace } from './pages/Trace.jsx';
 import { Link, navigate, usePath } from './router.jsx';
 import './styles.css';
@@ -66,7 +67,11 @@ function App() {
   // On a status page's own domain the server marks the page with the
   // org slug: show only that status page.
   const statusMeta = document.querySelector('meta[name="ulm-status"]')?.content;
-  if (statusMeta) return <StatusPublic slug={statusMeta} />;
+  if (statusMeta) return <StatusPublic slug={statusMeta} ownDomain />;
+
+  // Legal pages are public, signed in or not.
+  const legalMatch = path.match(/^\/legal\/(privacy|terms|dpa)$/);
+  if (legalMatch) return <LegalPage kind={legalMatch[1]} />;
 
   // The public status page needs no login and has no app chrome.
   const statusMatch = path.match(/^\/status\/([a-z0-9-]+)$/i);
@@ -85,7 +90,7 @@ function App() {
   const traceMatch = path.match(/^\/traces\/([0-9a-fA-F]{32})$/);
   const dashMatch = path.match(/^\/dashboards(?:\/(\d+))?$/);
   const settingsMatch = path.match(/^\/settings(?:\/(members|keys|billing|account))?$/);
-  const adminMatch = path.match(/^\/admin(?:\/(plans|users|server))?$/);
+  const adminMatch = path.match(/^\/admin(?:\/(plans|users|probes|legal|launch|server))?$/);
   // Without an org (removed from it), or while the org demands 2FA the
   // user hasn't set up, only the account page works.
   const blocked = !me.org || me.needs_2fa;
@@ -165,13 +170,20 @@ function Notices({ me }) {
   if (!me.org) {
     out.push(['warning', <>You are not a member of any organisation{me.can_create_orgs ? ': create one under Settings, or' : ''} ask for an invitation.</>]);
   } else {
+    const owner = me.user.role === 'owner';
+    const upgrade = owner ? <> <Link href="/settings/billing">Choose a plan</Link>.</> : ' Ask an owner to choose a plan.';
+    const offer = me.trial_offer && <div class="offer">{me.trial_offer}</div>;
+    const trialOver = me.org.trial_ends_at && me.org.trial_ends_at * 1000 < Date.now();
     if (me.org.suspended) out.push(['critical', <>This organisation is suspended ({me.org.suspended}). Data is not accepted and settings are read-only.</>]);
+    else if (q?.blocked && trialOver) out.push(['critical', <>Your free trial has ended: new data is not accepted. Your data so far stays readable.{upgrade}{offer}</>]);
     else if (q?.blocked) out.push(['critical', q.blocked]);
     if (me.org.billing_status === 'past_due') out.push(['critical', <>A payment failed. {me.user.role === 'owner' ? <>Update the card under <Link href="/settings/billing">Settings → Billing</Link></> : 'Ask an owner to update the card'} within 7 days, or data stops being accepted.</>]);
     if (me.needs_2fa) out.push(['warning', <>{me.org.name} requires two-factor login. Set it up below to open the dashboard.</>]);
-    if (me.org.trial_ends_at && !q?.blocked) {
+    if (me.org.trial_ends_at && !trialOver && !me.org.suspended) {
+      // Shown during the whole trial, louder in its last week.
       const days = Math.ceil((me.org.trial_ends_at * 1000 - Date.now()) / 86400000);
-      if (days <= 7) out.push(['warning', <>Your free trial ends in {days} day{days === 1 ? '' : 's'}.</>]);
+      out.push([days <= 7 ? 'warning' : 'info', <>Your free trial ends in {days} day{days === 1 ? '' : 's'} ({new Date(me.org.trial_ends_at * 1000).toLocaleDateString()}).
+        After that, new data is not accepted until a plan is chosen.{upgrade}{offer}</>]);
     }
     if (q?.over?.length) out.push(['warning', <>Over the plan limit for {q.over.join(', ')}: new data of that kind is being dropped. See <Link href="/settings">Settings</Link>.</>]);
   }
