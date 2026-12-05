@@ -1,0 +1,170 @@
+package tracestore
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/cockroachdb/pebble/v2"
+)
+
+// Limits on queries.
+const (
+	MaxLimit     = 500
+	DefaultLimit = 50
+	MaxRange     = 7 * 24 * time.Hour
+)
+
+// Manager owns every org's trace store (opened on demand, closed when
+// idle). Safe for concurrent use.
+type Manager struct {
+	dataDir string
+	opts    Options
+	log     *slog.Logger
+	cache   *pebble.Cache
+
+	mu     sync.Mutex
+	stores map[int64]*store
+	closed bool
+}
+
+// NewManager stores traces below dataDir/orgs/<id>/traces.
+func NewManager(dataDir string, opts Options, log *slog.Logger) *Manager {
+	opts.defaults()
+	return &Manager{dataDir: dataDir, opts: opts, log: log, cache: pebble.NewCache(8 << 20), stores: map[int64]*store{}}
+}
+
+func (m *Manager) get(org int64) (*store, error) {
+	if org <= 0 {
+		return nil, fmt.Errorf("tracestore: invalid org id %d", org)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return nil, errors.New("tracestore: closed")
+	}
+	if s, ok := m.stores[org]; ok {
+		return s, nil
+	}
+	dir := filepath.Join(m.dataDir, "orgs", strconv.FormatInt(org, 10), "traces")
+	s, err := openStore(dir, m.opts, m.cache, m.log.With("org_id", org))
+	if err != nil {
+		return nil, err
+	}
+	m.stores[org] = s
+	return s, nil
+}
+
+// Append stores (already sampled) spans for org.
+func (m *Manager) Append(org int64, spans []Span) error {
+	s, err := m.get(org)
+	if err != nil {
+		return err
+	}
+	return s.Append(spans)
+}
+
+// Get returns one trace of org.
+func (m *Manager) Get(org int64, t TraceID) ([]Span, error) {
+	s, err := m.get(org)
+	if err != nil {
+		return nil, err
+	}
+	return s.Get(t)
+}
+
+// Search finds org's traces.
+func (m *Manager) Search(org int64, q Query) ([]Summary, bool, error) {
+	if q.End < q.Start || q.Start <= 0 || time.Duration(q.End-q.Start) > MaxRange {
+		return nil, false, fmt.Errorf("%w: need start ≤ end and a range of at most %s", ErrBadQuery, MaxRange)
+	}
+	if q.Limit <= 0 {
+		q.Limit = DefaultLimit
+	}
+	q.Limit = min(q.Limit, MaxLimit)
+	s, err := m.get(org)
+	if err != nil {
+		return nil, false, err
+	}
+	return s.Search(q)
+}
+
+// Run fsyncs WALs every second, seals heads when due, applies retention
+// hourly and closes idle stores, until ctx is cancelled; then closes all.
+func (m *Manager) Run(ctx context.Context) {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	var lastRetention time.Time
+	for {
+		select {
+		case <-ctx.Done():
+			if err := m.Close(); err != nil {
+				m.log.Warn("close trace stores", "err", err)
+			}
+			return
+		case now := <-t.C:
+			m.mu.Lock()
+			stores := make(map[int64]*store, len(m.stores))
+			for id, s := range m.stores {
+				stores[id] = s
+			}
+			m.mu.Unlock()
+			retention := now.Sub(lastRetention) >= time.Hour
+			for id, s := range stores {
+				if err := s.syncWAL(); err != nil {
+					m.log.Error("sync trace wal", "org_id", id, "err", err)
+				}
+				if s.needsFlush() {
+					if err := s.Flush(); err != nil {
+						m.log.Error("seal trace head", "org_id", id, "err", err)
+					}
+				}
+				if retention {
+					if err := s.EnforceRetention(now); err != nil {
+						m.log.Warn("trace retention", "org_id", id, "err", err)
+					}
+				}
+				if now.Sub(time.Unix(0, s.lastUsed.Load())) > 30*time.Minute {
+					m.mu.Lock()
+					delete(m.stores, id)
+					m.mu.Unlock()
+					s.Close()
+				}
+			}
+			if retention {
+				lastRetention = now
+			}
+		}
+	}
+}
+
+// Flush seals every open store (tests, shutdown).
+func (m *Manager) Flush() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var errs []error
+	for _, s := range m.stores {
+		errs = append(errs, s.Flush())
+	}
+	return errors.Join(errs...)
+}
+
+// Close seals and closes every store.
+func (m *Manager) Close() error {
+	m.mu.Lock()
+	m.closed = true
+	stores := m.stores
+	m.stores = map[int64]*store{}
+	m.mu.Unlock()
+	var errs []error
+	for _, s := range stores {
+		errs = append(errs, s.Close())
+	}
+	m.cache.Unref()
+	return errors.Join(errs...)
+}

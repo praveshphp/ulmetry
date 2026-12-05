@@ -45,6 +45,9 @@ type routeStats struct {
 type Aggregator struct {
 	cfg Config
 	now func() time.Time
+	// Source is the value of the "source" label (default "access_log";
+	// the server uses "trace" for span-derived metrics).
+	Source string
 
 	mu       sync.Mutex
 	routes   map[routeKey]*routeStats
@@ -57,7 +60,7 @@ func New(cfg Config) *Aggregator {
 	if cfg.MaxRoutes <= 0 {
 		cfg.MaxRoutes = 300
 	}
-	return &Aggregator{cfg: cfg, now: time.Now, routes: map[routeKey]*routeStats{}, perSvc: map[string]int{}}
+	return &Aggregator{cfg: cfg, now: time.Now, Source: "access_log", routes: map[routeKey]*routeStats{}, perSvc: map[string]int{}}
 }
 
 var knownMethods = map[string]bool{"GET": true, "POST": true, "PUT": true, "PATCH": true, "DELETE": true, "HEAD": true, "OPTIONS": true}
@@ -89,11 +92,20 @@ func (a *Aggregator) ObserveEntry(e *pb.LogEntry) {
 	a.Observe(e.Service, method, p, code, ms/1000, err == nil && dur != "")
 }
 
-// Observe counts one request.
+// Observe counts one request, normalising its raw URL path to a route.
 func (a *Aggregator) Observe(service, method, rawPath string, status int, seconds float64, timed bool) {
 	route, ok := a.cfg.Normalize(rawPath)
 	if !ok {
 		return
+	}
+	a.ObserveRoute(service, method, route, status, seconds, timed)
+}
+
+// ObserveRoute counts one request whose route is already a template (e.g.
+// OpenTelemetry's http.route), skipping normalisation.
+func (a *Aggregator) ObserveRoute(service, method, route string, status int, seconds float64, timed bool) {
+	if route == "" {
+		route = "/"
 	}
 	method = strings.ToUpper(method)
 	if !knownMethods[method] {
@@ -155,7 +167,7 @@ func (a *Aggregator) Samples() []*pb.Sample {
 		}
 		base := func(extra ...string) []*pb.Label {
 			l := []*pb.Label{{Name: "service", Value: k.service}, {Name: "method", Value: k.method},
-				{Name: "route", Value: k.route}, {Name: "source", Value: "access_log"}}
+				{Name: "route", Value: k.route}, {Name: "source", Value: a.Source}}
 			for i := 0; i+1 < len(extra); i += 2 {
 				l = append(l, &pb.Label{Name: extra[i], Value: extra[i+1]})
 			}
@@ -179,4 +191,28 @@ func (a *Aggregator) Samples() []*pb.Sample {
 			&pb.Sample{Name: "http_server_request_duration_seconds_count", Value: float64(st.timed), Labels: base()})
 	}
 	return out
+}
+
+// Quantile returns the upper bound of the latency bucket holding the q-th
+// quantile (e.g. 0.95) of a route's requests so far, in seconds, and
+// whether enough requests (≥ 20) were timed to say.
+func (a *Aggregator) Quantile(service, method, route string, q float64) (float64, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	st, ok := a.routes[routeKey{service, strings.ToUpper(method), route}]
+	if !ok || st.timed < 20 {
+		return 0, false
+	}
+	target := uint64(q * float64(st.timed))
+	var cum uint64
+	for i, n := range st.buckets {
+		cum += n
+		if cum >= target {
+			if i == len(Buckets) {
+				return Buckets[len(Buckets)-1], true // beyond the last bound
+			}
+			return Buckets[i], true
+		}
+	}
+	return Buckets[len(Buckets)-1], true
 }

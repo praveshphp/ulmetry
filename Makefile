@@ -69,6 +69,10 @@ proto:
 	  --go-vtproto_opt=pool=$(MODULE)/proto/ulmetry/v1.LogBatch \
 	  --go-vtproto_opt=pool=$(MODULE)/proto/ulmetry/v1.LogEntry \
 	  proto/ulmetry/v1/*.proto
+	protoc -I proto \
+	  --go_out=. --go_opt=module=$(MODULE) \
+	  --go-vtproto_out=. --go-vtproto_opt=module=$(MODULE),features=marshal+unmarshal+size \
+	  proto/ulmetry/otlp/otlp.proto
 
 ## release: static Linux binaries for amd64 + arm64 in dist/
 release: web
