@@ -17,6 +17,7 @@ import (
 	"github.com/prometheus/prometheus/storage"
 	"github.com/prometheus/prometheus/tsdb"
 
+	"github.com/praveshphp/ulmetry/internal/agentconf"
 	"github.com/praveshphp/ulmetry/internal/auth"
 	"github.com/praveshphp/ulmetry/internal/hosts"
 	"github.com/praveshphp/ulmetry/internal/selfstats"
@@ -46,8 +47,15 @@ type MetricsHandler struct {
 	hosts   *hosts.Registry
 	metrics *metricstore.Manager
 	log     *slog.Logger
-	lblPool sync.Pool        // reusable label builders
-	now     func() time.Time // replaced in tests
+	lblPool sync.Pool          // reusable label builders
+	now     func() time.Time   // replaced in tests
+	conf    *agentconf.Service // optional: remote agent config versions
+}
+
+// WithConfig makes responses carry each host's remote config version.
+func (h *MetricsHandler) WithConfig(c *agentconf.Service) *MetricsHandler {
+	h.conf = c
+	return h
 }
 
 // NewMetricsHandler wires the handler to its dependencies.
@@ -95,7 +103,15 @@ func (h *MetricsHandler) handle(r *http.Request) (*pb.IngestResponse, error) {
 	// 6. Update the live headline values for the Overview page.
 	h.hosts.SetLatest(hostID, latestFrom(batch, seen))
 
-	return &pb.IngestResponse{ServerTimeMs: seen.UnixMilli(), AcceptedSamples: uint32(accepted)}, nil
+	resp := &pb.IngestResponse{ServerTimeMs: seen.UnixMilli(), AcceptedSamples: uint32(accepted), HostId: hostID}
+	// 7. Tell the agent which remote config it should run (it fetches it
+	// when this differs from its own).
+	if h.conf != nil {
+		if c, err := h.conf.Get(r.Context(), key.OrgID, hostID); err == nil {
+			resp.ConfigVersion = c.Version
+		}
+	}
+	return resp, nil
 }
 
 func (h *MetricsHandler) validate(b *pb.MetricBatch) error {
@@ -209,6 +225,7 @@ func isSampleRejection(err error) bool {
 // the batch goes back to the vtprotobuf pool and is reused after the request.
 func latestFrom(b *pb.MetricBatch, seen time.Time) hosts.Latest {
 	var l hosts.Latest
+	l.ConfigVersion = b.Host.ConfigVersion
 	fsByMount := map[string]*hosts.Filesystem{}
 	var fsOrder []string
 	for _, s := range b.Samples {

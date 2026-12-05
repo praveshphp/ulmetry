@@ -1,0 +1,49 @@
+package config
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestApplyRemote(t *testing.T) {
+	cfg := Defaults()
+	cfg.Server, cfg.APIKey = "https://s", "k"
+	cfg.Logs.Files = nil
+	org := "interval: 20s\nlogs:\n  files:\n    - path: /var/log/nginx/access.log\n      service: nginx\n      parser: access\n"
+	host := "checks:\n  - name: mysql\n    type: tcp\n    target: 127.0.0.1:3306\n"
+	if err := ApplyRemote(&cfg, org, host); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Interval != 20*time.Second || len(cfg.Logs.Files) != 1 || len(cfg.Checks) != 1 || cfg.Server != "https://s" {
+		t.Errorf("cfg = interval %s, files %d, checks %d, server %s", cfg.Interval, len(cfg.Logs.Files), len(cfg.Checks), cfg.Server)
+	}
+}
+
+func TestValidateRemoteRejects(t *testing.T) {
+	for doc, want := range map[string]string{
+		"server: https://evil.example\n": "can't be set",
+		"api_key: x\n":                   "can't be set",
+		"state_dir: /tmp\n":              "can't be set",
+		"interval: 20s\nlogz: {}\n":      "can't be set",
+		"logs:\n  filez: []\n":           "not found", // typo inside a section
+		"interval: [1, 2]\n":             "remote config",
+	} {
+		if err := ValidateRemote(doc); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: err = %v, want %q", doc, err, want)
+		}
+	}
+	if err := ValidateRemote("apm:\n  ignore: [/health]\n"); err != nil {
+		t.Errorf("valid doc rejected: %v", err)
+	}
+}
+
+func TestRemoteVersion(t *testing.T) {
+	if RemoteVersion("", " ") != 0 {
+		t.Error("empty config should be version 0")
+	}
+	a, b := RemoteVersion("x: 1", ""), RemoteVersion("", "x: 1")
+	if a == 0 || a == b {
+		t.Errorf("versions %d %d", a, b)
+	}
+}

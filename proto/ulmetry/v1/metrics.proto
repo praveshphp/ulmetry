@@ -24,6 +24,8 @@ message HostInfo {
   uint32 cpu_cores = 7;
   uint64 mem_total_bytes = 8;
   int64 boot_time_unix = 9;
+  // Version of the remote (server-side) config the agent runs; 0 = none.
+  uint64 config_version = 10;
 }
 
 message Label {
@@ -102,4 +104,9 @@ message MetricBatch {
 message IngestResponse {
   int64 server_time_ms = 1;
   uint32 accepted_samples = 2;
+  // Metrics responses only: the host the batch was filed under, and the
+  // version of its remote config (0 = none). When config_version differs
+  // from what the agent runs, it fetches GET /ingest/v1/config.
+  int64 host_id = 3;
+  uint64 config_version = 4;
 }

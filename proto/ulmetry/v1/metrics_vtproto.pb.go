@@ -51,6 +51,11 @@ func (m *HostInfo) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
+	if m.ConfigVersion != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.ConfigVersion))
+		i--
+		dAtA[i] = 0x50
+	}
 	if m.BootTimeUnix != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.BootTimeUnix))
 		i--
@@ -631,6 +636,16 @@ func (m *IngestResponse) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
+	if m.ConfigVersion != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.ConfigVersion))
+		i--
+		dAtA[i] = 0x20
+	}
+	if m.HostId != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.HostId))
+		i--
+		dAtA[i] = 0x18
+	}
 	if m.AcceptedSamples != 0 {
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.AcceptedSamples))
 		i--
@@ -812,6 +827,9 @@ func (m *HostInfo) SizeVT() (n int) {
 	}
 	if m.BootTimeUnix != 0 {
 		n += 1 + protohelpers.SizeOfVarint(uint64(m.BootTimeUnix))
+	}
+	if m.ConfigVersion != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.ConfigVersion))
 	}
 	n += len(m.unknownFields)
 	return n
@@ -1043,6 +1061,12 @@ func (m *IngestResponse) SizeVT() (n int) {
 	}
 	if m.AcceptedSamples != 0 {
 		n += 1 + protohelpers.SizeOfVarint(uint64(m.AcceptedSamples))
+	}
+	if m.HostId != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.HostId))
+	}
+	if m.ConfigVersion != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.ConfigVersion))
 	}
 	n += len(m.unknownFields)
 	return n
@@ -1322,6 +1346,25 @@ func (m *HostInfo) UnmarshalVT(dAtA []byte) error {
 				b := dAtA[iNdEx]
 				iNdEx++
 				m.BootTimeUnix |= int64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 10:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ConfigVersion", wireType)
+			}
+			m.ConfigVersion = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.ConfigVersion |= uint64(b&0x7F) << shift
 				if b < 0x80 {
 					break
 				}
@@ -2793,6 +2836,44 @@ func (m *IngestResponse) UnmarshalVT(dAtA []byte) error {
 				b := dAtA[iNdEx]
 				iNdEx++
 				m.AcceptedSamples |= uint32(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field HostId", wireType)
+			}
+			m.HostId = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.HostId |= int64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 4:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ConfigVersion", wireType)
+			}
+			m.ConfigVersion = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.ConfigVersion |= uint64(b&0x7F) << shift
 				if b < 0x80 {
 					break
 				}

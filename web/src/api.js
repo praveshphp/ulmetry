@@ -54,6 +54,10 @@ export const api = {
   tracesSearch: (filters) => request('GET', `/api/v1/traces/search?${logParams(filters)}`),
   trace: (id) => request('GET', `/api/v1/traces/${encodeURIComponent(id)}`),
 
+  // Remote agent config (hostId 0 = all hosts of the org).
+  agentConfig: (hostId = 0) => request('GET', `/api/v1/agent-config${hostId ? `?host_id=${hostId}` : ''}`),
+  saveAgentConfig: (hostId, yaml) => request('PUT', `/api/v1/agent-config${hostId ? `?host_id=${hostId}` : ''}`, { yaml }),
+
   // Server admin.
   serverInfo: () => request('GET', '/api/v1/admin/server'),
   backups: () => request('GET', '/api/v1/admin/backups'),

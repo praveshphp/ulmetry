@@ -18,6 +18,7 @@ import (
 
 	"google.golang.org/grpc"
 
+	"github.com/praveshphp/ulmetry/internal/agentconf"
 	"github.com/praveshphp/ulmetry/internal/agentdist"
 	"github.com/praveshphp/ulmetry/internal/alert"
 	"github.com/praveshphp/ulmetry/internal/api"
@@ -136,12 +137,14 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 
 	mux := http.NewServeMux()
-	mux.Handle("POST /ingest/v1/metrics", ingest.NewMetricsHandler(keys, registry, metrics, log))
+	agentConf := agentconf.New(store) // remote agent config, edited in the dashboard
+	mux.Handle("POST /ingest/v1/metrics", ingest.NewMetricsHandler(keys, registry, metrics, log).WithConfig(agentConf))
+	mux.Handle("GET /ingest/v1/config", ingest.NewConfigHandler(keys, store, agentConf))
 	mux.Handle("POST /ingest/v1/logs", ingest.NewLogsHandler(keys, registry, logs, log))
 	mux.Handle("POST /v1/traces", receiver) // OTLP/HTTP on the main port too
 	api.New(api.Deps{
 		Store: store, Sessions: auth.NewSessionCache(store, time.Minute), Hosts: registry, Query: engine, Logs: logs,
-		Uptime: checks, Prober: prober, Alerts: alerts, Traces: traceStore, Backups: backups, Metrics: metrics, Stats: stats, DataDir: cfg.DataDir, Started: time.Now(), Notify: dispatcher, Secrets: box, EmailOn: cfg.SMTP.Enabled(),
+		Uptime: checks, Prober: prober, Alerts: alerts, Traces: traceStore, Backups: backups, Metrics: metrics, AgentConf: agentConf, Stats: stats, DataDir: cfg.DataDir, Started: time.Now(), Notify: dispatcher, Secrets: box, EmailOn: cfg.SMTP.Enabled(),
 		Log: log, SecureCookies: cfg.SecureCookies,
 	}).Register(mux)
 	agentdist.New(cfg.PublicURL, version.Version).Register(mux) // /install.sh and agent downloads

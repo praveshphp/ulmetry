@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/praveshphp/ulmetry/internal/agentconf"
 	"github.com/praveshphp/ulmetry/internal/alert"
 	"github.com/praveshphp/ulmetry/internal/auth"
 	"github.com/praveshphp/ulmetry/internal/backup"
@@ -73,7 +74,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	bk := &backup.Service{Src: backup.Sources{DataDir: filepath.Join(dir, "data"), SQL: store, Metrics: m, Logs: lm, Traces: tm},
 		Dir: filepath.Join(dir, "backups"), Keep: 3, Log: log}
 	api := New(Deps{Store: store, Sessions: auth.NewSessionCache(store, time.Minute), Hosts: reg, Query: q, Logs: lm,
-		Uptime: up, Prober: prober, Alerts: eng, Notify: d, Secrets: box, Traces: tm, Metrics: m, Backups: bk, Log: log})
+		Uptime: up, Prober: prober, Alerts: eng, Notify: d, Secrets: box, Traces: tm, Metrics: m, Backups: bk, AgentConf: agentconf.New(store), Log: log})
 	mux := http.NewServeMux()
 	api.Register(mux)
 	srv := httptest.NewServer(mux)

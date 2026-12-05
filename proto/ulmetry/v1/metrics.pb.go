@@ -43,6 +43,8 @@ type HostInfo struct {
 	CpuCores      uint32 `protobuf:"varint,7,opt,name=cpu_cores,json=cpuCores,proto3" json:"cpu_cores,omitempty"`
 	MemTotalBytes uint64 `protobuf:"varint,8,opt,name=mem_total_bytes,json=memTotalBytes,proto3" json:"mem_total_bytes,omitempty"`
 	BootTimeUnix  int64  `protobuf:"varint,9,opt,name=boot_time_unix,json=bootTimeUnix,proto3" json:"boot_time_unix,omitempty"`
+	// Version of the remote (server-side) config the agent runs; 0 = none.
+	ConfigVersion uint64 `protobuf:"varint,10,opt,name=config_version,json=configVersion,proto3" json:"config_version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -136,6 +138,13 @@ func (x *HostInfo) GetMemTotalBytes() uint64 {
 func (x *HostInfo) GetBootTimeUnix() int64 {
 	if x != nil {
 		return x.BootTimeUnix
+	}
+	return 0
+}
+
+func (x *HostInfo) GetConfigVersion() uint64 {
+	if x != nil {
+		return x.ConfigVersion
 	}
 	return 0
 }
@@ -702,8 +711,13 @@ type IngestResponse struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	ServerTimeMs    int64                  `protobuf:"varint,1,opt,name=server_time_ms,json=serverTimeMs,proto3" json:"server_time_ms,omitempty"`
 	AcceptedSamples uint32                 `protobuf:"varint,2,opt,name=accepted_samples,json=acceptedSamples,proto3" json:"accepted_samples,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Metrics responses only: the host the batch was filed under, and the
+	// version of its remote config (0 = none). When config_version differs
+	// from what the agent runs, it fetches GET /ingest/v1/config.
+	HostId        int64  `protobuf:"varint,3,opt,name=host_id,json=hostId,proto3" json:"host_id,omitempty"`
+	ConfigVersion uint64 `protobuf:"varint,4,opt,name=config_version,json=configVersion,proto3" json:"config_version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *IngestResponse) Reset() {
@@ -750,12 +764,26 @@ func (x *IngestResponse) GetAcceptedSamples() uint32 {
 	return 0
 }
 
+func (x *IngestResponse) GetHostId() int64 {
+	if x != nil {
+		return x.HostId
+	}
+	return 0
+}
+
+func (x *IngestResponse) GetConfigVersion() uint64 {
+	if x != nil {
+		return x.ConfigVersion
+	}
+	return 0
+}
+
 var File_ulmetry_v1_metrics_proto protoreflect.FileDescriptor
 
 const file_ulmetry_v1_metrics_proto_rawDesc = "" +
 	"\n" +
 	"\x18ulmetry/v1/metrics.proto\x12\n" +
-	"ulmetry.v1\"\x91\x02\n" +
+	"ulmetry.v1\"\xb8\x02\n" +
 	"\bHostInfo\x12\x1a\n" +
 	"\bhostname\x18\x01 \x01(\tR\bhostname\x12\x1d\n" +
 	"\n" +
@@ -766,7 +794,9 @@ const file_ulmetry_v1_metrics_proto_rawDesc = "" +
 	"\ragent_version\x18\x06 \x01(\tR\fagentVersion\x12\x1b\n" +
 	"\tcpu_cores\x18\a \x01(\rR\bcpuCores\x12&\n" +
 	"\x0fmem_total_bytes\x18\b \x01(\x04R\rmemTotalBytes\x12$\n" +
-	"\x0eboot_time_unix\x18\t \x01(\x03R\fbootTimeUnix\"1\n" +
+	"\x0eboot_time_unix\x18\t \x01(\x03R\fbootTimeUnix\x12%\n" +
+	"\x0econfig_version\x18\n" +
+	" \x01(\x04R\rconfigVersion\"1\n" +
 	"\x05Label\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\"]\n" +
@@ -821,10 +851,12 @@ const file_ulmetry_v1_metrics_proto_rawDesc = "" +
 	"containers\x18\a \x03(\v2\x15.ulmetry.v1.ContainerR\n" +
 	"containers\x124\n" +
 	"\x06checks\x18\b \x03(\v2\x1c.ulmetry.v1.LocalCheckResultR\x06checks\x12\x16\n" +
-	"\x06docker\x18\t \x01(\bR\x06docker\"a\n" +
+	"\x06docker\x18\t \x01(\bR\x06docker\"\xa1\x01\n" +
 	"\x0eIngestResponse\x12$\n" +
 	"\x0eserver_time_ms\x18\x01 \x01(\x03R\fserverTimeMs\x12)\n" +
-	"\x10accepted_samples\x18\x02 \x01(\rR\x0facceptedSamplesB:Z8github.com/praveshphp/ulmetry/proto/ulmetry/v1;ulmetryv1b\x06proto3"
+	"\x10accepted_samples\x18\x02 \x01(\rR\x0facceptedSamples\x12\x17\n" +
+	"\ahost_id\x18\x03 \x01(\x03R\x06hostId\x12%\n" +
+	"\x0econfig_version\x18\x04 \x01(\x04R\rconfigVersionB:Z8github.com/praveshphp/ulmetry/proto/ulmetry/v1;ulmetryv1b\x06proto3"
 
 var (
 	file_ulmetry_v1_metrics_proto_rawDescOnce sync.Once

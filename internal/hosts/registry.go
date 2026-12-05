@@ -81,6 +81,9 @@ type Latest struct {
 	Docker      bool         `json:"docker"`     // the agent has Docker enabled
 	Containers  []Container  `json:"containers"` // replaced on every batch with Docker
 	LocalChecks []LocalCheck `json:"local_checks"`
+
+	// ConfigVersion is the remote config version the agent reports running.
+	ConfigVersion uint64 `json:"-"`
 }
 
 // Live is what the registry knows about one host right now.

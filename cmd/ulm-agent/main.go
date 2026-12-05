@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -47,7 +48,7 @@ func main() {
 	}
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	cfg, err := config.Load(*configPath)
+	base, err := config.Load(*configPath)
 	if err != nil {
 		log.Error("config", "err", err)
 		os.Exit(1)
@@ -63,10 +64,102 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := run(ctx, cfg, log); err != nil {
-		log.Error("agent stopped", "err", err)
-		os.Exit(1)
+	// Each round runs the agent with the local file plus the remote config
+	// from the server. When the server announces a new remote config, the
+	// round ends gracefully (last batches sent or spilled) and the next one
+	// starts with the new settings; the process keeps running.
+	remotePath := filepath.Join(base.StateDir, "remote-config.json")
+	remote := loadRemote(remotePath)
+	for {
+		cfg, err := config.Load(*configPath) // fresh copy each round
+		if err != nil {
+			log.Error("config", "err", err)
+			os.Exit(1)
+		}
+		if err := config.ApplyRemote(&cfg, remote.Org, remote.Host); err != nil {
+			log.Warn("ignoring remote config", "err", err)
+			cfg, _ = config.Load(*configPath)
+			remote = ship.RemoteConfig{}
+		}
+		next, err := runRound(ctx, cfg, remote, log)
+		if err != nil {
+			log.Error("agent stopped", "err", err)
+			os.Exit(1)
+		}
+		if ctx.Err() != nil || next == nil {
+			return
+		}
+		remote = *next
+		if err := saveRemote(remotePath, remote); err != nil {
+			log.Warn("remote config not saved (applies until restart)", "err", err)
+		}
+		log.Info("remote config changed: restarting collectors", "version", remote.Version)
 	}
+}
+
+// runRound runs the agent until ctx ends (returns nil) or a new remote
+// config has been fetched and validated (returns it).
+func runRound(ctx context.Context, cfg config.Config, current ship.RemoteConfig, log *slog.Logger) (*ship.RemoteConfig, error) {
+	roundCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var (
+		mu       sync.Mutex
+		next     *ship.RemoteConfig
+		fetching bool
+		rejected uint64 // a version that failed validation: don't refetch it
+	)
+	onConfig := func(sh *ship.Shipper, hostID int64, version uint64) {
+		mu.Lock()
+		defer mu.Unlock()
+		if version == current.Version || version == rejected || fetching || next != nil {
+			return
+		}
+		fetching = true
+		go func() { // never block the shipping goroutine on a fetch
+			rc, err := sh.FetchConfig(roundCtx, hostID)
+			mu.Lock()
+			defer mu.Unlock()
+			fetching = false
+			if err != nil {
+				log.Warn("remote config", "err", err)
+				return
+			}
+			err = config.ValidateRemote(rc.Org)
+			if err == nil {
+				err = config.ValidateRemote(rc.Host)
+			}
+			if err != nil {
+				log.Warn("remote config rejected", "version", rc.Version, "err", err)
+				rejected = version
+				return
+			}
+			next = &rc
+			cancel() // end this round; main starts the next with rc
+		}()
+	}
+	if err := run(roundCtx, cfg, current.Version, onConfig, log); err != nil {
+		return nil, err
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	return next, nil
+}
+
+func loadRemote(path string) ship.RemoteConfig {
+	var rc ship.RemoteConfig
+	if b, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(b, &rc) // unreadable: start without remote config
+	}
+	return rc
+}
+
+func saveRemote(path string, rc ship.RemoteConfig) error {
+	b, _ := json.Marshal(rc)
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }
 
 // agent bundles the metrics collectors and shared host info.
@@ -94,7 +187,9 @@ type sink struct{ s *ship.Shipper }
 
 func (k sink) EnqueueLogs(b *pb.LogBatch) error { return k.s.Enqueue(ship.LogsPath, b) }
 
-func run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
+// run runs one round of the agent until ctx ends. remoteVersion is reported
+// to the server; onConfig hears the server's expected version.
+func run(ctx context.Context, cfg config.Config, remoteVersion uint64, onConfig func(*ship.Shipper, int64, uint64), log *slog.Logger) error {
 	// The spill queue is optional: without a writable state dir the agent
 	// still runs, keeping only the in-memory buffer.
 	var spill *diskqueue.Queue
@@ -110,6 +205,9 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	shipper, err := ship.New(cfg.Server, cfg.APIKey, cfg.BufferMaxBytes, spill, log)
 	if err != nil {
 		return err
+	}
+	if onConfig != nil {
+		shipper.OnConfig = func(hostID int64, v uint64) { onConfig(shipper, hostID, v) }
 	}
 
 	// Each collector gets its own FS because FS reuses one read buffer.
@@ -129,6 +227,7 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		}
 	}
 	a.info = a.buildHostInfo(hostFS)
+	a.info.ConfigVersion = remoteVersion
 	if cfg.DockerEnabled() {
 		a.dockerAPI = dockerapi.New(cfg.Logs.Docker.Socket)
 		a.contC = containers.New(a.dockerAPI, log)

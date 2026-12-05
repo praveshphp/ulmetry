@@ -41,6 +41,13 @@ type hostDetailJSON struct {
 	Docker      bool               `json:"docker"`
 	Containers  []hosts.Container  `json:"containers"`
 	LocalChecks []hosts.LocalCheck `json:"local_checks"`
+	// AgentConfig: the remote config version the host should run and the
+	// one its agent reports (strings: they exceed JavaScript's safe integers).
+	AgentConfig struct {
+		Expected string `json:"expected"`
+		Applied  string `json:"applied"`
+		InSync   bool   `json:"in_sync"`
+	} `json:"agent_config"`
 }
 
 func (a *API) toHostJSON(h sqlstore.Host, live hosts.Live, haveLive bool) hostJSON {
@@ -108,6 +115,13 @@ func (a *API) getHost(w http.ResponseWriter, r *http.Request) {
 		if !live.Latest.ProcessesAt.IsZero() {
 			t := live.Latest.ProcessesAt
 			d.ProcessesAt = &t
+		}
+		d.AgentConfig.Applied = strconv.FormatUint(live.Latest.ConfigVersion, 10)
+	}
+	if a.AgentConf != nil {
+		if c, err := a.AgentConf.Get(r.Context(), org, id); err == nil {
+			d.AgentConfig.Expected = strconv.FormatUint(c.Version, 10)
+			d.AgentConfig.InSync = ok && c.Version == live.Latest.ConfigVersion
 		}
 	}
 	if d.Filesystems == nil {

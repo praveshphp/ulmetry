@@ -1,5 +1,6 @@
 // Host detail: facts, a time-range picker, metric charts, filesystems and
 // top processes.
+import { AgentConfig } from '../components/AgentConfig.jsx';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { Chart } from '../components/Chart.jsx';
@@ -98,6 +99,7 @@ export function Host({ id, theme, onUnauthorized }) {
       <RecentLogs hostId={id} refreshKey={tick} />
       <Filesystems list={host.filesystems} />
       <Processes list={host.processes} at={host.processes_at} />
+      <AgentConfig hostId={Number(id)} status={host.agent_config} />
     </>
   );
 }

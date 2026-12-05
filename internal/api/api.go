@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/praveshphp/ulmetry/internal/agentconf"
 	"github.com/praveshphp/ulmetry/internal/alert"
 	"github.com/praveshphp/ulmetry/internal/auth"
 	"github.com/praveshphp/ulmetry/internal/backup"
@@ -33,24 +34,25 @@ const sessionTTL = 7 * 24 * time.Hour
 
 // Deps are the API's dependencies.
 type Deps struct {
-	Store    *sqlstore.Store
-	Sessions *auth.SessionCache
-	Hosts    *hosts.Registry
-	Query    *query.Engine
-	Logs     *logstore.Manager
-	Uptime   *uptime.Service
-	Prober   *uptime.Prober
-	Alerts   *alert.Engine
-	Notify   *alert.Dispatcher
-	Secrets  *secrets.Box
-	Traces   *tracestore.Manager
-	Metrics  *metricstore.Manager // for the Server page
-	Backups  *backup.Service
-	Stats    *selfstats.Sampler // ingest rates for the Server page
-	DataDir  string
-	Started  time.Time
-	EmailOn  bool // SMTP is configured
-	Log      *slog.Logger
+	Store     *sqlstore.Store
+	Sessions  *auth.SessionCache
+	Hosts     *hosts.Registry
+	Query     *query.Engine
+	Logs      *logstore.Manager
+	Uptime    *uptime.Service
+	Prober    *uptime.Prober
+	Alerts    *alert.Engine
+	Notify    *alert.Dispatcher
+	Secrets   *secrets.Box
+	Traces    *tracestore.Manager
+	Metrics   *metricstore.Manager // for the Server page
+	Backups   *backup.Service
+	AgentConf *agentconf.Service // remote agent config
+	Stats     *selfstats.Sampler // ingest rates for the Server page
+	DataDir   string
+	Started   time.Time
+	EmailOn   bool // SMTP is configured
+	Log       *slog.Logger
 	// SecureCookies sets the Secure flag (cookie only sent over HTTPS).
 	// Off in local dev over plain http.
 	SecureCookies bool
@@ -94,6 +96,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	a.registerAPM(mux)
 	a.registerTraces(mux)
 	a.registerAdmin(mux)
+	a.registerAgentConfig(mux)
 	// Unknown /api paths get a JSON 404 rather than the dashboard's HTML.
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no such endpoint")

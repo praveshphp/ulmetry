@@ -1,5 +1,6 @@
 // Setup: copy-paste instructions for sending data to this server.
 import { useState } from 'preact/hooks';
+import { AgentConfig } from '../components/AgentConfig.jsx';
 
 function Code({ children }) {
   const [copied, setCopied] = useState(false);
@@ -97,9 +98,12 @@ opentelemetry-instrument python app.py`}</Code>
         {tab === 'agent' && <>
           <h2>Server agent (metrics, logs, containers, access-log APM)</h2>
           <Code>{`ULM_SERVER=${origin} ULM_API_KEY=ulm_YOUR_KEY ./ulm-agent -config /etc/ulmetry/agent.yaml`}</Code>
-          <p class="muted">See <code>deploy/dev/agent.yaml</code> for log files, Docker, APM routes and local checks.</p>
+          <p>On a Linux server, the one-line installer sets up the agent as a systemd service (needs a release build of the server):</p>
+          <Code>{`curl -sSL ${origin}/install.sh | sudo sh -s ulm_YOUR_KEY`}</Code>
+          <p class="muted">See <code>deploy/dev/agent.yaml</code> for log files, Docker, APM routes and local checks. Settings below are sent to every agent, so you don’t have to edit files on each server.</p>
         </>}
       </div>
+      {tab === 'agent' && <AgentConfig />}
     </>
   );
 }

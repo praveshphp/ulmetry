@@ -22,6 +22,7 @@ import (
 
 	"github.com/praveshphp/ulmetry/internal/agent/diskqueue"
 	"github.com/praveshphp/ulmetry/internal/version"
+	pb "github.com/praveshphp/ulmetry/proto/ulmetry/v1"
 )
 
 // Ingest endpoints.
@@ -62,6 +63,11 @@ type Shipper struct {
 	failing  bool             // the last send failed: new batches go to disk
 
 	wake chan struct{}
+
+	// OnConfig, if set, is called after each accepted metrics batch with the
+	// host ID the server filed it under and the remote config version that
+	// host should run. It runs on the shipping goroutine: keep it quick.
+	OnConfig func(hostID int64, version uint64)
 }
 
 // New creates a Shipper for the server at baseURL. spill may be nil, in
@@ -301,6 +307,12 @@ func (s *Shipper) send(ctx context.Context, path string, payload []byte) error {
 
 	switch {
 	case resp.StatusCode/100 == 2:
+		if path == MetricsPath && s.OnConfig != nil {
+			var ir pb.IngestResponse
+			if ir.UnmarshalVT(body) == nil && ir.HostId > 0 {
+				s.OnConfig(ir.HostId, ir.ConfigVersion)
+			}
+		}
 		return nil
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		// A bad key won't fix itself, but the operator may fix it; keep
