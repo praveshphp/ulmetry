@@ -380,3 +380,9 @@ tr.selected td { background: var(--surface-2); }
 .code .copy { position: absolute; top: 6px; right: 6px; font-size: 12px; padding: 2px 8px; }
 .wf-dur.before { margin-left: 0; margin-right: 6px; }
 .wf-dur.inside { margin: 0 6px 0 0; color: #fff; font-weight: 600; }
+
+/* ---- Stat tiles (Server page) ---- */
+.stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.stat { padding: 14px 16px; }
+.stat-label { font-size: 12px; color: var(--text-2); }
+.stat-value { font-size: 26px; font-weight: 600; margin: 4px 0 2px; }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/praveshphp/ulmetry/internal/auth"
 	"github.com/praveshphp/ulmetry/internal/hosts"
+	"github.com/praveshphp/ulmetry/internal/selfstats"
 	"github.com/praveshphp/ulmetry/internal/store/logstore"
 	pb "github.com/praveshphp/ulmetry/proto/ulmetry/v1"
 )
@@ -77,6 +78,7 @@ func (h *LogsHandler) handle(r *http.Request) (*pb.IngestResponse, error) {
 		}
 		return nil, err
 	}
+	selfstats.LogLines.Add(int64(len(recs)))
 	return &pb.IngestResponse{ServerTimeMs: now.UnixMilli(), AcceptedSamples: uint32(len(recs))}, nil
 }
 

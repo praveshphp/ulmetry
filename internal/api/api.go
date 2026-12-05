@@ -18,6 +18,7 @@ import (
 	"github.com/praveshphp/ulmetry/internal/hosts"
 	"github.com/praveshphp/ulmetry/internal/query"
 	"github.com/praveshphp/ulmetry/internal/secrets"
+	"github.com/praveshphp/ulmetry/internal/selfstats"
 	"github.com/praveshphp/ulmetry/internal/store/logstore"
 	"github.com/praveshphp/ulmetry/internal/store/metricstore"
 	"github.com/praveshphp/ulmetry/internal/store/sqlstore"
@@ -45,6 +46,9 @@ type Deps struct {
 	Traces   *tracestore.Manager
 	Metrics  *metricstore.Manager // for the Server page
 	Backups  *backup.Service
+	Stats    *selfstats.Sampler // ingest rates for the Server page
+	DataDir  string
+	Started  time.Time
 	EmailOn  bool // SMTP is configured
 	Log      *slog.Logger
 	// SecureCookies sets the Secure flag (cookie only sent over HTTPS).
@@ -62,6 +66,7 @@ type API struct {
 	logs     *logstore.Manager
 	log      *slog.Logger
 	now      func() time.Time
+	usage    usageCache
 }
 
 // New creates the API.

@@ -26,6 +26,7 @@ import (
 	"github.com/praveshphp/ulmetry/internal/otlp"
 	"github.com/praveshphp/ulmetry/internal/query"
 	"github.com/praveshphp/ulmetry/internal/secrets"
+	"github.com/praveshphp/ulmetry/internal/selfstats"
 	"github.com/praveshphp/ulmetry/internal/store/logstore"
 	"github.com/praveshphp/ulmetry/internal/store/metricstore"
 	"github.com/praveshphp/ulmetry/internal/store/sqlstore"
@@ -113,6 +114,8 @@ func Run(ctx context.Context, cfg Config) error {
 	receiver := otlp.NewReceiver(keys, pipeline, log)
 	grpcServer := receiver.GRPCServer()
 
+	stats := &selfstats.Sampler{} // ingest rates for the Server page
+
 	// Backups of the whole server (all orgs), scheduled and on request.
 	backups := &backup.Service{
 		Src: backup.Sources{DataDir: cfg.DataDir, SQL: store, Metrics: metrics, Logs: logs, Traces: traceStore},
@@ -125,7 +128,7 @@ func Run(ctx context.Context, cfg Config) error {
 	mux.Handle("POST /v1/traces", receiver) // OTLP/HTTP on the main port too
 	api.New(api.Deps{
 		Store: store, Sessions: auth.NewSessionCache(store, time.Minute), Hosts: registry, Query: engine, Logs: logs,
-		Uptime: checks, Prober: prober, Alerts: alerts, Traces: traceStore, Backups: backups, Metrics: metrics, Notify: dispatcher, Secrets: box, EmailOn: cfg.SMTP.Enabled(),
+		Uptime: checks, Prober: prober, Alerts: alerts, Traces: traceStore, Backups: backups, Metrics: metrics, Stats: stats, DataDir: cfg.DataDir, Started: time.Now(), Notify: dispatcher, Secrets: box, EmailOn: cfg.SMTP.Enabled(),
 		Log: log, SecureCookies: cfg.SecureCookies,
 	}).Register(mux)
 	mux.Handle("/", web.Handler())
@@ -168,6 +171,7 @@ func Run(ctx context.Context, cfg Config) error {
 	start(alerts.Run)
 	start(traceStore.Run)
 	start(backups.Run)
+	start(func(ctx context.Context) { stats.Run(ctx.Done(), time.Minute) })
 	// The pipeline gets its own context: on shutdown it must hand its last
 	// traces to the store before the store closes.
 	pipeCtx, stopPipe := context.WithCancel(context.Background())

@@ -54,6 +54,11 @@ export const api = {
   tracesSearch: (filters) => request('GET', `/api/v1/traces/search?${logParams(filters)}`),
   trace: (id) => request('GET', `/api/v1/traces/${encodeURIComponent(id)}`),
 
+  // Server admin.
+  serverInfo: () => request('GET', '/api/v1/admin/server'),
+  backups: () => request('GET', '/api/v1/admin/backups'),
+  startBackup: () => request('POST', '/api/v1/admin/backups'),
+
   // Alerts.
   activeAlerts: () => request('GET', '/api/v1/alerts/active'),
   alertHistory: (before = 0) => request('GET', `/api/v1/alerts/history?limit=100${before ? `&before=${before}` : ''}`),

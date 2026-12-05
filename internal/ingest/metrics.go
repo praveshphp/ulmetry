@@ -19,6 +19,7 @@ import (
 
 	"github.com/praveshphp/ulmetry/internal/auth"
 	"github.com/praveshphp/ulmetry/internal/hosts"
+	"github.com/praveshphp/ulmetry/internal/selfstats"
 	"github.com/praveshphp/ulmetry/internal/store/metricstore"
 	pb "github.com/praveshphp/ulmetry/proto/ulmetry/v1"
 )
@@ -147,6 +148,7 @@ func (h *MetricsHandler) appendSamples(ctx context.Context, orgID, hostID int64,
 		}
 		return app.Commit()
 	})
+	selfstats.MetricSamples.Add(int64(accepted))
 	if skipped > 0 {
 		h.log.Debug("samples skipped", "org_id", orgID, "host_id", hostID, "skipped", skipped)
 	}

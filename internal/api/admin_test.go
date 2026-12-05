@@ -68,3 +68,28 @@ func TestAdminBackups(t *testing.T) {
 		t.Errorf("path trick: %d", code)
 	}
 }
+
+func TestServerInfoAndPprofAreAdminOnly(t *testing.T) {
+	e := newTestEnv(t)
+	alice := e.login(t, "alice@example.com", "alice-password")
+	bob := e.login(t, "bob@example.com", "bob-password")
+	var info struct {
+		Version string         `json:"version"`
+		Memory  map[string]int `json:"memory"`
+		Orgs    []orgUsage     `json:"orgs"`
+	}
+	if code := e.get(t, "/api/v1/admin/server", alice, &info); code != 200 || info.Version == "" || info.Memory["heap_bytes"] == 0 {
+		t.Errorf("server info = %d %+v", code, info)
+	}
+	for path, want := range map[string]int{"/api/v1/admin/server": 403, "/debug/pprof/": 403} {
+		if code := e.get(t, path, bob, nil); code != want {
+			t.Errorf("bob %s = %d, want %d", path, code, want)
+		}
+	}
+	if code := e.get(t, "/debug/pprof/", "", nil); code != 401 {
+		t.Errorf("anonymous pprof = %d", code)
+	}
+	if code := e.get(t, "/debug/pprof/", alice, nil); code != 200 {
+		t.Errorf("admin pprof = %d", code)
+	}
+}

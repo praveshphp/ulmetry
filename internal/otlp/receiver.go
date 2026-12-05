@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/praveshphp/ulmetry/internal/auth"
+	"github.com/praveshphp/ulmetry/internal/selfstats"
 	"github.com/praveshphp/ulmetry/internal/store/sqlstore"
 	"github.com/praveshphp/ulmetry/internal/store/tracestore"
 	otlpv1 "github.com/praveshphp/ulmetry/proto/ulmetry/otlp"
@@ -58,6 +59,7 @@ func (r *Receiver) export(orgID int64, req *otlpv1.ExportTraceServiceRequest) (*
 	if err := r.sink.Ingest(orgID, spans); err != nil {
 		return nil, err
 	}
+	selfstats.Spans.Add(int64(len(spans)))
 	resp := &otlpv1.ExportTraceServiceResponse{}
 	if rejected > 0 {
 		resp.PartialSuccess = &otlpv1.ExportTracePartialSuccess{RejectedSpans: int64(rejected),
