@@ -2,6 +2,14 @@
 
 One dated line (or short block) per milestone.
 
+- 2026-12-05: **Milestone 9 (Public launch: free trial replaces the Free plan) done.**
+  - **Trial switch:** Admin → Plans → "Make it a trial…" turns the Free plan into a trial (30 days for new sign-ups, a notice period for existing organisations, an upgrade offer); a countdown banner on every page and reminder emails 30, 7 and 1 days before the end.
+  - **Retention by plan:** metric, log and trace days per plan, applied without restarts; shown under Settings → Organisation. Closed log and trace stores now get a daily retention pass too.
+  - **Log scrubbing:** per-organisation removal of emails, IP addresses, tokens and keys, and card numbers from logs and trace attributes before storage (0.45 µs per line, 0 allocations when clean).
+  - **Legal:** privacy policy, terms and DPA with versions and starter templates under Admin → Legal, public `/legal/...` pages, terms acceptance at sign-up; users can delete their account and owners their organisation.
+  - **Uptime regions:** `ulm-server probe` runs checks from other regions (Admin → Probes, per-probe tokens); a check is down only when two regions agree; per-region results and charts on the check page.
+  - **Tested:** 210 Go tests (scrubber cases and fuzzing, region votes and stale results, a probe against a fake server, live retention changes, trial reminders, terms, deletions, probe API). End to end on a local server: plans and retention, an OTLP log with an email, IPs, a Bearer token, a card number and a password stored fully scrubbed, the trial switch with its offer, legal pages and terms at sign-up, and a second probe process reporting as region `eu-test` (both regions failing on a closed port, both up on a healthy URL, and the stopped probe going stale).
+
 - 2026-12-05: **Milestone 8 (Customer onboarding + beta with Free and Paid plans) done.**
   - **Onboarding:** a Welcome page after sign-up (servers, apps, WordPress, just a website) makes an ingest key and notices the first data; organisations without servers land on Uptime or APM.
   - **WordPress plugin** (PHP 7.4+, any host): page timings and PHP errors, batched in the background with backoff, a settings page with a test button; served by the server as a zip.

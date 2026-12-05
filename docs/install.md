@@ -78,6 +78,7 @@ Both names get certificates automatically (unless `ULM_TLS_DOMAINS` or a certifi
 | Shared status page name | `-status-domain` / `ULM_STATUS_DOMAIN` (customers' own domains CNAME to it) | off |
 | Billing (Stripe) | `ULM_STRIPE_SECRET_KEY`, `ULM_STRIPE_WEBHOOK_SECRET` (environment only); see [operations.md](operations.md#billing-stripe) | off |
 | Secret key | `ULM_SECRET_KEY` or `<data>/secret.key` | created on first start |
+| Region name of this server's uptime probe | `-region` / `ULM_REGION` (probes in other regions: see [operations.md](operations.md#uptime-probes-in-other-regions)) | `main` |
 | OTLP ports | `-otlp-grpc`, `-otlp-http` | `:4317`, `:4318` (also served on the main port) |
 
 `ulm-server serve -h` lists every flag.

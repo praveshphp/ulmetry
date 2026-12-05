@@ -36,7 +36,7 @@ The organisation always comes from the session (the one currently open) or the k
 | `POST /api/v1/auth/logout` | ends the session |
 | `GET /api/v1/auth/me` | user (`role` in the open org, `super_admin`, `two_factor`), open `org`, all `orgs`, `quota`, `needs_2fa` |
 | `POST /api/v1/auth/switch` | `{org_id}`: open another organisation the user belongs to |
-| `POST /api/v1/auth/signup` | `{email, password, org_name}` (sign-up `open` only) → `{verify: true}` when an email was sent, else logged in |
+| `POST /api/v1/auth/signup` | `{email, password, org_name, accept_terms}` (sign-up `open` only; `accept_terms: true` is required once terms are published) → `{verify: true}` when an email was sent, else logged in |
 | `POST /api/v1/auth/verify` | `{token}` from the emailed link |
 | `POST /api/v1/auth/resend-verification`, `POST /api/v1/auth/forgot` | `{email}`; always `204` |
 | `POST /api/v1/auth/reset` | `{token, password}`; ends every session of the user |
@@ -46,6 +46,9 @@ The organisation always comes from the session (the one currently open) or the k
 | `POST /api/v1/account/2fa/enable` | `{code}` → `{recovery_codes}` (shown once) |
 | `POST /api/v1/account/2fa/disable` | `{password, code}` |
 | `POST /api/v1/account/2fa/recovery-codes` | `{password}` → a new set |
+| `DELETE /api/v1/account` | `{password}`: delete your login, with the organisations where you are the only member (refused while one still has a subscription, or while you are the last owner of an organisation with other members) |
+| `GET /api/v1/legal` | published legal documents and their latest versions, e.g. `{terms: 2, privacy: 1}`; no auth |
+| `GET /api/v1/legal/{privacy|terms|dpa}` | `{kind, version, body (Markdown), published_at}`; no auth |
 | `GET /api/v1/health` | liveness, no auth |
 
 Rate limits (`429`): 10 password attempts per account (then one a minute) and 30 per IP address (then one every 10 seconds); sign-ups 5 per IP (then one every 10 minutes); verification and reset emails 5 per IP (then one every 5 minutes).
@@ -55,15 +58,16 @@ Rate limits (`429`): 10 password attempts per account (then one a minute) and 30
 | | |
 |---|---|
 | `POST /api/v1/orgs` | `{name}`: create an organisation you own and open it (sign-up `open`, or super-admins) |
-| `GET /api/v1/org` | the open organisation: plan limits, `quota` (today's usage, `over`, `blocked`), last 30 days of `usage` |
-| `PUT /api/v1/org` ◆ | `{name?, require_2fa?}` (requiring 2FA needs it on your own account) |
+| `GET /api/v1/org` | the open organisation: plan limits, `quota` (today's usage, `over`, `blocked`), last 30 days of `usage`, `scrub` flags, `retention` in days (`metrics_days`, `metrics_raw_days`, `logs_days`, `traces_days`) |
+| `PUT /api/v1/org` ◆ | `{name?, require_2fa?, scrub?}` (requiring 2FA needs it on your own account; `scrub` flags: 1 emails, 2 IPs, 4 tokens and keys, 8 card numbers) |
+| `DELETE /api/v1/org` ◆ | `{confirm: "<slug>", password}`: delete the open organisation and all its data (refused while it has a subscription) |
 | `GET /api/v1/members` | members, and pending invitations for owners and admins |
 | `PUT /api/v1/members/{user_id}` ✎ | `{role}`; only owners change owners or make owners; the last owner can't step down |
 | `DELETE /api/v1/members/{user_id}` | remove a member (✎), or leave (yourself) |
 | `POST /api/v1/invites` ✎ | `{email, role}` → `{invite, emailed}`; without email the invite carries the `link` |
 | `DELETE /api/v1/invites/{id}` ✎ | withdraw |
 | `GET /api/v1/invites/accept/{token}` | invitation details, no auth |
-| `POST /api/v1/invites/accept/{token}` | `{password}`: the existing account's password, or a new one to create the account |
+| `POST /api/v1/invites/accept/{token}` | `{password, accept_terms?}`: the existing account's password, or a new one to create the account (a new account must accept published terms) |
 | `GET /api/v1/keys` ✎ | active keys (names, prefixes, last used; never the keys) |
 | `POST /api/v1/keys` ✎ | `{name, kind: ingest\|read}` → includes `key`, shown once |
 | `DELETE /api/v1/keys/{id}` ✎ | revoke (immediately) |
@@ -99,7 +103,7 @@ Rate limits (`429`): 10 password attempts per account (then one a minute) and 30
 
 | | |
 |---|---|
-| `GET /api/v1/checks`, `GET /api/v1/checks/{id}` | checks with status and uptime |
+| `GET /api/v1/checks`, `GET /api/v1/checks/{id}` | checks with status and uptime; with probes in other regions, `regions`: the latest result per region |
 | `POST /api/v1/checks` ✎, `PUT/DELETE /api/v1/checks/{id}` ✎ | manage checks |
 | `POST /api/v1/checks/test` ✎ | run a check once without saving |
 | `GET/PUT /api/v1/status-page` (PUT ✎) | public status page settings |
@@ -148,11 +152,15 @@ Rate limits (`429`): 10 password attempts per account (then one a minute) and 30
 | `GET /api/v1/super/orgs?q=&limit=` | every organisation with plan, trial, members, hosts, owner and today's usage |
 | `PUT /api/v1/super/orgs/{id}` | `{plan_id?, trial_ends_at?, extend_trial_days?, suspend?, reason?}` (`plan_id` 0 = default plan) |
 | `DELETE /api/v1/super/orgs/{id}` | `{confirm: "<slug>"}`: deletes the organisation and its data |
-| `GET/POST /api/v1/super/plans`, `PUT/DELETE /api/v1/super/plans/{id}` | plans: `{name, max_hosts, samples_per_sec, log_bytes_per_day, spans_per_day, max_checks, min_check_seconds, trial_days, default, currency, price_monthly, price_per_host, included_hosts, price_per_log_gb, included_log_gb, price_per_million_spans, included_million_spans}` (prices in cents; 0 = unlimited / free). Saving a paid plan creates its Stripe prices; a problem comes back as `warning`. A plan in use can't be deleted |
+| `GET/POST /api/v1/super/plans`, `PUT/DELETE /api/v1/super/plans/{id}` | plans: `{name, max_hosts, samples_per_sec, log_bytes_per_day, spans_per_day, max_checks, min_check_seconds, trial_days, default, currency, price_monthly, price_per_host, included_hosts, price_per_log_gb, included_log_gb, price_per_million_spans, included_million_spans, metric_days, log_days, trace_days}` (prices in cents; 0 = unlimited / free; retention days 0 = the server maximum). Saving a paid plan creates its Stripe prices; a problem comes back as `warning`. A plan in use can't be deleted |
 | `GET /api/v1/super/users?q=&limit=` | users |
 | `PUT /api/v1/super/users/{id}` | `{super_admin?, verified?, disable_2fa?}` |
 | `POST /api/v1/super/users/{id}/reset-link` | a one-hour password reset link |
 | `DELETE /api/v1/super/users/{id}` | delete a login (not the only owner of an organisation with other members) |
+| `POST /api/v1/super/plans/{id}/trial` | `{trial_days, notice_days, offer?}`: make a free plan a trial; orgs already on it (no trial, no subscription) get one ending after `notice_days` → `{orgs, trial_ends_at}` |
+| `GET/PUT /api/v1/super/settings` | `{default_scrub, trial_offer}`: scrub flags of new organisations, the offer shown during trials |
+| `GET/PUT /api/v1/super/legal/{kind}` | the latest version (or a starter template, `template: true`); `PUT {body}` publishes a new version (refused while the template's draft note is still in it) |
+| `GET/POST /api/v1/super/probes`, `DELETE /api/v1/super/probes/{id}` | uptime probes in other regions: list (`online`, `last_seen`, `version`, this server's `region`); `POST {name}` → `{probe, token}` (token shown once) |
 | `GET /api/v1/admin/server` | version, memory, ingest rates, storage per org, rollup progress, backup status |
 | `GET /api/v1/admin/backups` | backup status and files |
 | `POST /api/v1/admin/backups` | start a backup (202; poll the status) |
@@ -169,3 +177,12 @@ Rate limits (`429`): 10 password attempts per account (then one a minute) and 30
 | `POST /v1/logs`, gRPC `LogsService/Export` | OTLP logs (protobuf or JSON): service.name, host.name, severity, attributes and the trace ID are kept |
 | `GET /install.sh`, `GET /download/ulm-agent-linux-{amd64,arm64}` | agent installer (release builds), no auth |
 | `GET /download/ulmetry-wordpress.zip` | the WordPress plugin, no auth |
+
+## Probes (probe token)
+
+Remote probes (`ulm-server probe`) send `Authorization: Bearer ulmp_…`.
+
+| | |
+|---|---|
+| `GET /api/v1/probe/checks` | `{region, block_private, checks: [{id, kind, target, interval, timeout, method, expected_status, keyword, follow_redirects}]}`: every active check, nothing about its organisation |
+| `POST /api/v1/probe/results` | `[{check_id, ok, duration_ms, error, status_code, tls_expiry}]` (up to 5000) → `{accepted}`; unknown checks are ignored |

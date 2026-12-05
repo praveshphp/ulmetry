@@ -29,6 +29,18 @@ All counts were cross-checked against the server's own counters (Server page): e
 
 The total is about 50 MB of metrics plus about 25 MB of logs per host, well under 1 GB. Busy log sources dominate: 10 lines per second means about 240 MB.
 
+## Log scrubbing (milestone 9)
+
+`go test -bench . ./internal/scrub` on one core of the development machine, for a 105-byte access-log line:
+
+| What is scrubbed | Clean line | Line with an email, IP and token |
+|---|---|---|
+| Emails only | 7 ns | |
+| Emails and tokens (SaaS default) | about 185 ns | |
+| Everything (emails, IPs, tokens, cards) | 445 ns, 0 allocations | 566 ns, 2 allocations |
+
+With everything on, one core scrubs about 2 million lines per second, well above the 20k lines/s target; with scrubbing off nothing runs.
+
 ## Caveats
 
 - **Windows only:** each open TSDB preallocates 128 MB head-chunk files (Prometheus does this on Windows for memory-mapping). The Server page shows that size. On Linux, the preallocation is a few kilobytes.

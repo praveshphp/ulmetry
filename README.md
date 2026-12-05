@@ -135,6 +135,14 @@ Channel secrets (bot tokens, webhook URLs) are encrypted with `ULM_SECRET_KEY`, 
 - **Status pages on your own name:** `-status-domain status.example.com` serves every public status page at `/<org>`, and an organisation can put its page on its own domain (CNAME + Verify under Uptime).
 - **Billing:** plans can have prices (monthly fee, per host, per GB of logs, per million spans); owners buy them with Stripe Checkout under **Settings → Billing**, usage is reported to Stripe daily, failed payments get a 7-day grace period. Set `ULM_STRIPE_SECRET_KEY` and `ULM_STRIPE_WEBHOOK_SECRET`; `make stripefake` stands in for Stripe locally. See [docs/operations.md](docs/operations.md#billing-stripe).
 
+### Public launch: trials, retention, privacy, regions
+
+- **Trials:** **Admin → Plans → Make it a trial…** turns the Free plan into a trial (30 days for new sign-ups, a notice period for existing users, an optional upgrade offer). A banner counts down and owners get reminder emails 30, 7 and 1 days before the end.
+- **Retention by plan:** each plan sets how many days metrics, logs and traces are kept (up to the server's own limits); **Settings → Organisation** shows it.
+- **Log scrubbing:** owners can have email addresses, IP addresses, tokens and keys, and card numbers removed from logs and traces before they are stored.
+- **Legal pages:** privacy policy, terms and DPA edited under **Admin → Legal** (from starter templates), shown at `/legal/...`; sign-up requires accepting the terms once they're published. Users can delete their account, owners their organisation.
+- **Probes in other regions:** `ULM_PROBE_TOKEN=ulmp_... ulm-server probe -server https://app.example.com` on a small server elsewhere; a check is down only when two regions agree. See [docs/operations.md](docs/operations.md#uptime-probes-in-other-regions).
+
 ### Accounts, teams and API keys
 
 - **Settings → Members:** invite people by email (or copy the link when the server has no SMTP) as owner, admin or viewer. One login can belong to several organisations; switch between them at the top right.
@@ -165,6 +173,7 @@ See [docs/install.md](docs/install.md). In short:
 | `make tracegen KEY=ulm_...` | Send demo OpenTelemetry traces to a local server |
 | `make stripefake` | A local stand-in for Stripe, to try billing without an account |
 | `make wp-test KEY=ulm_... SERVER=http://127.0.0.1:8080` | Check the WordPress plugin's core against a running server (PHP with curl) |
+| `ULM_PROBE_TOKEN=ulmp_... ulm-server probe -server <url>` | Run an uptime probe in another region for a main server |
 | `make proto` | Regenerate Protobuf code (needs `protoc`, `protoc-gen-go`, `protoc-gen-go-vtproto`) |
 | `make release` | Linux amd64 + arm64: servers with the agents built in (for `install.sh`), agents, and tarballs in `dist/` |
 | `go run ./bench/loadgen ...` | Load tests behind [docs/BENCHMARKS.md](docs/BENCHMARKS.md) |

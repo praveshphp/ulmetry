@@ -30,6 +30,8 @@ Replace the binary and restart (`sudo systemctl restart ulm-server`). Database m
 | Logs | 7 days | `-log-retention` |
 | Traces (sampled) | 3 days | `-trace-retention` |
 
+These are the server's maximums. A plan can keep data for less (**Admin → Plans → Retention**, in days): the metric days cap raw data and rollups alike. A plan change applies within a minute to metrics and within an hour to logs and traces. Each organisation sees its own retention under **Settings → Organisation**.
+
 An hourly job turns raw metrics older than about 2 hours into 1-minute and 1-hour rollups. Counters keep their last value per bucket (so rates stay exact); gauges keep the average (short spikes are smoothed on long ranges). Charts read raw data up to 6 h, 1-minute rollups up to 7 days, and 1-hour rollups beyond; the most recent hours always come from raw data. Progress is shown per organisation on the Server page.
 
 ## Sizing
@@ -68,6 +70,7 @@ Under **Admin → Plans** a super-admin defines plans. Every limit is optional (
 | Log bytes per day, trace spans per day | per UTC day, counted on log message text and on spans received |
 | Uptime checks, shortest check interval | when checks are created or changed |
 | Trial days | new organisations on the default plan get a trial; when it ends, data stops until the organisation moves to a plan without a trial |
+| Retention (metrics, logs, traces) | days kept; 0 = the server maximum (see [Retention and rollups](#retention-and-rollups)) |
 
 Organisations without a plan use the **default** plan; with no plan at all, nothing is limited (the self-hosted default). Changes apply within seconds.
 
@@ -79,7 +82,7 @@ Data over a limit is **dropped**, not queued: the server answers `429` with an `
 - **Suspend** an organisation, with a reason its users see. Its members can still sign in and read their data, but nothing new is accepted, settings are read-only, and its uptime checks and alert rules stop. **Resume** undoes it.
 - **Delete** an organisation (type its slug to confirm). This removes its records and data folder for good; only a backup can bring it back.
 
-**SaaS servers start with two plans** (only when no plans exist yet, all editable): **Free**, the default (1 host, 100 samples/s, 100 MB of logs and 100,000 spans a day, 5 checks every 60 s or slower), and **Paid** (no limits; US$19/month including 3 hosts, then $5 per host, 10 GB of logs then $0.50/GB, 5 million spans then $0.20 per million). Your own first organisation is on the default plan too: move it to a plan without limits under **Admin → Organisations**.
+**SaaS servers start with two plans** (only when no plans exist yet, all editable): **Free**, the default (1 host, 100 samples/s, 100 MB of logs and 100,000 spans a day, 5 checks every 60 s or slower; metrics kept 7 days, logs and traces 1 day), and **Paid** (no limits; US$19/month including 3 hosts, then $5 per host, 10 GB of logs then $0.50/GB, 5 million spans then $0.20 per million). Your own first organisation is on the default plan too: move it to a plan without limits under **Admin → Organisations**.
 
 ## Billing (Stripe)
 
@@ -108,6 +111,88 @@ The server log says `billing mode="stripe (test mode)"` (or `live`).
 - **Settings → Billing** shows an estimate of this month's bill from usage so far. Stripe's invoice is the final amount.
 
 **Trying it without a Stripe account:** `make stripefake` runs a local stand-in for Stripe (fake Checkout page with a Pay button, fake portal that can fail a payment or cancel). Start the server with `ULM_STRIPE_API=http://127.0.0.1:12111 ULM_STRIPE_SECRET_KEY=sk_test_fake ULM_STRIPE_WEBHOOK_SECRET=whsec_dev`.
+
+## Public launch: the Free plan becomes a trial
+
+During a beta, Free and Paid plans run side by side. At launch, **Admin → Plans → Make it a trial…** (on a free plan) turns Free into a trial:
+
+- **New organisations** on it get a trial of the chosen length (30 days by default).
+- **Existing organisations** on it that have neither a trial nor a subscription get a trial ending after the **notice period** (30 days by default). Organisations that already have a trial keep it; running the switch again changes nothing for them.
+- An optional **upgrade offer** (e.g. a promo code) is shown in the trial banner and in the reminder emails. Change it later under **Admin → Launch**.
+- Every page of an organisation on a trial shows a banner with the days left (a warning in the last week). With SMTP set, owners get reminder emails **30, 7 and 1 days** before the end, once each; extending the trial starts the reminders over. New sign-ups don't get the 30-day email in their first two days.
+- When the trial ends, new data is refused (`403`) until an owner chooses a paid plan under **Settings → Billing**. Existing data stays readable for its retention period. **Admin → Organisations → +14 days** extends a trial.
+
+## Log scrubbing
+
+Each organisation chooses what is removed from its logs and trace attributes **as they arrive, before anything is stored** (**Settings → Organisation → Log scrubbing**, owners only):
+
+| Kind | Example | Becomes |
+|---|---|---|
+| Email addresses | `ann@example.com` | `[email]` |
+| IP addresses | `203.0.113.7`, `2001:db8::1` | `[ip]` |
+| Tokens and keys | `Bearer …`, `Basic …`, JWTs, Stripe/GitHub/AWS/Slack/Ulmetry keys, values of `password=`, `token:`, `"api_key": "…"` and similar, hex strings of 40+ characters | `[token]` |
+| Card numbers | 13–19 digits passing the card checksum (`4111 1111 1111 1111`) | `[card]` |
+
+It applies to agent logs, OpenTelemetry logs (WordPress plugin included) and span attributes, events and status messages. Trace IDs (32 hex characters), span IDs, routes and span names are never changed, so logs and traces stay linked. Data already stored is not rewritten.
+
+Off by default on self-hosted servers. SaaS servers turn on emails and tokens for new organisations; change that default under **Admin → Launch**. Cost: about 0.5 µs per log line with everything on, nothing allocated for clean lines (see [BENCHMARKS.md](BENCHMARKS.md)).
+
+## Legal pages and terms
+
+Under **Admin → Legal** a super-admin publishes the **privacy policy**, **terms of service** and **data processing agreement (DPA)** in Markdown. Each starts from a plain-English template with [bracketed] parts to fill in. The templates are not legal advice: have the final text reviewed by a lawyer. Publishing is refused while the template's "Draft template" note is still at the top.
+
+- Published documents are public at `/legal/privacy`, `/legal/terms` and `/legal/dpa`, and linked under the login and sign-up forms and on status pages served from the main address.
+- Once terms are published, sign-up (and creating an account from an invitation) requires ticking "I accept the terms of service"; the version and time are stored with the user.
+- Every published version is kept. A new version of the terms doesn't ask existing users to accept again.
+
+## Deleting accounts and organisations
+
+- **Settings → My account → Delete my account** (password required) deletes the login and the organisations where the user is the only member, with their data. It's refused while the user is the last owner of an organisation that has other members (make someone else an owner first).
+- **Settings → Organisation → Delete this organisation** (owners; type the slug and the password) deletes the organisation and all its data.
+- Both are refused while the organisation still has a Stripe subscription: cancel it under **Settings → Billing** first.
+- Backups still contain deleted data until they are rotated out (`-backup-keep`).
+
+## Uptime probes in other regions
+
+By default every uptime check runs from the server itself. To confirm failures from other places, run probes on small servers elsewhere (any Linux VPS; a probe needs about 15 MB of RAM and outbound HTTPS to the main server only):
+
+1. **Admin → Probes → Add a probe** with a region name (`eu-west`, `us-east`…). Copy the token: it's shown once.
+2. On the probe server, with the `ulm-server` binary:
+
+   ```bash
+   ULM_PROBE_TOKEN=ulmp_... ulm-server probe -server https://app.example.com
+   ```
+
+   To keep it running, a systemd unit `/etc/systemd/system/ulm-probe.service`:
+
+   ```ini
+   [Unit]
+   Description=Ulmetry uptime probe
+   After=network-online.target
+   Wants=network-online.target
+
+   [Service]
+   EnvironmentFile=/etc/ulmetry/probe.env
+   ExecStart=/usr/local/bin/ulm-server probe -server https://app.example.com
+   DynamicUser=yes
+   AmbientCapabilities=CAP_NET_RAW
+   NoNewPrivileges=yes
+   ProtectSystem=strict
+   Restart=always
+   RestartSec=5
+
+   [Install]
+   WantedBy=multi-user.target
+   ```
+
+   with `ULM_PROBE_TOKEN=ulmp_...` in `/etc/ulmetry/probe.env` (mode 0600). `CAP_NET_RAW` is only needed for ping checks.
+3. The probe fetches the check list every 30 seconds, runs each check on its interval (the same checks as the server: HTTP with status and keyword, TCP, ping, TLS expiry; private addresses are blocked when the server blocks them) and reports every 5 seconds. **Admin → Probes** shows whether each probe is reporting.
+
+**How "down" is decided:** each region's latest result is a vote. A check counts as failing only when **at least two regions** see it fail, or every region when fewer than two have reported in the last three intervals. So a network problem near one probe (or near the server) doesn't open an incident. The check page lists each region's result and charts response time per region. The server's own region is called `main`; rename it with `-region` (`ULM_REGION`). Remove a probe under **Admin → Probes** and its token stops working at once.
+
+## Encryption at rest
+
+Ulmetry doesn't encrypt its data files itself. Put the data folder (and the backup folder) on an encrypted disk: most cloud providers encrypt volumes by default or with a checkbox, and on your own hardware use LUKS (`cryptsetup`) for the partition. Secrets inside the database (notification tokens, 2FA secrets) are additionally encrypted with the server's secret key, passwords and API keys are stored as hashes, and backups contain the secret key, so keep them as private as the server.
 
 ## Status pages on their own address
 
