@@ -50,7 +50,7 @@ func officialLogs() *collogs.ExportLogsServiceRequest {
 			Scope: &commonpb.InstrumentationScope{Name: "ulmetry-wordpress"},
 			LogRecords: []*logspb.LogRecord{
 				{TimeUnixNano: 1_796_000_000_000_000_000, SeverityNumber: logspb.SeverityNumber_SEVERITY_NUMBER_ERROR,
-					Body: str("PHP Fatal error: Uncaught Error in shop.php:12"),
+					Body:       str("PHP Fatal error: Uncaught Error in shop.php:12"),
 					Attributes: []*commonpb.KeyValue{{Key: "code.filepath", Value: str("shop.php")}},
 					TraceId:    bytes.Repeat([]byte{0xab}, 16), SpanId: bytes.Repeat([]byte{1}, 8)},
 				{SeverityText: "WARNING", Body: str("deprecated call")},

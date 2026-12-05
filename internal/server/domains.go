@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/praveshphp/ulmetry/internal/store/logstore"
 	"github.com/praveshphp/ulmetry/internal/store/metricstore"
+	"github.com/praveshphp/ulmetry/internal/store/sqlstore"
 	"github.com/praveshphp/ulmetry/internal/store/tracestore"
 )
 
@@ -34,7 +36,7 @@ func applyDomainDefaults(cfg *Config) {
 	// Both names get Let's Encrypt certificates unless TLS is set up
 	// explicitly.
 	if (cfg.AppDomain != "" || cfg.IngestDomain != "") && !cfg.TLS.Enabled() {
-		for _, d := range []string{cfg.AppDomain, cfg.IngestDomain} {
+		for _, d := range []string{cfg.AppDomain, cfg.IngestDomain, cfg.StatusDomain} {
 			if d != "" {
 				cfg.TLS.Domains = append(cfg.TLS.Domains, d)
 			}
@@ -115,4 +117,40 @@ func ingestDomainURL(cfg Config) string {
 		return "https://" + cfg.IngestDomain
 	}
 	return ""
+}
+
+// serverNames are this server's own names (never accepted as a customer's
+// status domain).
+func serverNames(cfg Config) []string {
+	names := append([]string{}, cfg.TLS.Domains...)
+	for _, d := range []string{cfg.AppDomain, cfg.IngestDomain, cfg.StatusDomain} {
+		if d != "" {
+			names = append(names, d)
+		}
+	}
+	return names
+}
+
+// seedSaaSPlans creates the beta's Free (default) and Paid plans the first
+// time a SaaS server starts without plans. Every value is editable under
+// Admin → Plans; self-hosted servers get no plans (no limits).
+func seedSaaSPlans(ctx context.Context, cfg Config, store *sqlstore.Store) error {
+	if !cfg.SaaS {
+		return nil
+	}
+	plans, err := store.ListPlans(ctx)
+	if err != nil || len(plans) > 0 {
+		return err
+	}
+	free := sqlstore.Plan{Name: "Free", Default: true, MaxHosts: 1, SamplesPerSec: 100,
+		LogBytesPerDay: 100 << 20, SpansPerDay: 100_000, MaxChecks: 5, MinCheckSeconds: 60}
+	paid := sqlstore.Plan{Name: "Paid", Currency: "usd",
+		PriceMonthly: 1900, PricePerHost: 500, IncludedHosts: 3,
+		PricePerLogGB: 50, IncludedLogGB: 10, PricePerMillionSpans: 20, IncludedMillionSpans: 5}
+	for _, p := range []sqlstore.Plan{free, paid} {
+		if _, err := store.SavePlan(ctx, p); err != nil {
+			return err
+		}
+	}
+	return nil
 }

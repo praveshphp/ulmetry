@@ -221,4 +221,45 @@ CREATE INDEX dashboards_org ON dashboards(org_id, name);
 	// 6: milestone 7 — memberships, plans, invites, tokens, 2FA, usage.
 	// Runs as Go code: see migrateAccounts in accounts.go.
 	`-- go migration 6`,
+
+	// 7: milestone 8 — plan prices, Stripe billing state, status pages on
+	// customers' own domains.
+	`
+ALTER TABLE plans ADD COLUMN currency TEXT NOT NULL DEFAULT 'usd';
+ALTER TABLE plans ADD COLUMN price_monthly INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE plans ADD COLUMN price_per_host INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE plans ADD COLUMN included_hosts INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE plans ADD COLUMN price_per_log_gb INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE plans ADD COLUMN included_log_gb INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE plans ADD COLUMN price_per_million_spans INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE plans ADD COLUMN included_million_spans INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE plans ADD COLUMN stripe_prices TEXT NOT NULL DEFAULT '{}';
+
+ALTER TABLE orgs ADD COLUMN stripe_customer TEXT NOT NULL DEFAULT '';
+ALTER TABLE orgs ADD COLUMN stripe_subscription TEXT NOT NULL DEFAULT '';
+ALTER TABLE orgs ADD COLUMN billing_status TEXT NOT NULL DEFAULT '';
+ALTER TABLE orgs ADD COLUMN past_due_since INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE orgs ADD COLUMN status_domain TEXT NOT NULL DEFAULT '';
+ALTER TABLE orgs ADD COLUMN status_domain_verified INTEGER NOT NULL DEFAULT 0;
+CREATE UNIQUE INDEX orgs_status_domain ON orgs(status_domain) WHERE status_domain != '';
+
+-- Server-wide key/value settings (e.g. the Stripe meters made once).
+CREATE TABLE settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+) WITHOUT ROWID;
+
+-- Days whose usage was reported to Stripe, so a restart never reports twice.
+CREATE TABLE billing_reports (
+    org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+    day    INTEGER NOT NULL,
+    PRIMARY KEY (org_id, day)
+) WITHOUT ROWID;
+
+-- Stripe webhook events already handled (Stripe may deliver one twice).
+CREATE TABLE billing_events (
+    id          TEXT PRIMARY KEY,
+    received_at INTEGER NOT NULL
+) WITHOUT ROWID;
+`,
 }

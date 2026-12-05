@@ -20,6 +20,7 @@ import (
 	"github.com/praveshphp/ulmetry/internal/alert"
 	"github.com/praveshphp/ulmetry/internal/auth"
 	"github.com/praveshphp/ulmetry/internal/backup"
+	"github.com/praveshphp/ulmetry/internal/billing"
 	"github.com/praveshphp/ulmetry/internal/hosts"
 	"github.com/praveshphp/ulmetry/internal/query"
 	"github.com/praveshphp/ulmetry/internal/quota"
@@ -77,6 +78,17 @@ type Deps struct {
 	// MinCheckSeconds is the shortest uptime check interval for everyone
 	// (30 in SaaS mode); plans may raise it.
 	MinCheckSeconds int
+	Billing         *billing.Service // Stripe billing (nil or no client = off)
+	// Status pages on their own names: StatusShared serves /<slug>,
+	// StatusTarget is what customer domains must CNAME to (usually the
+	// same), ServerNames are this server's own names (never a customer's).
+	StatusShared         string
+	StatusTarget         string
+	ServerNames          []string
+	StatusDomainsChanged func() // a custom domain was set or verified
+	// DNS lookups (nil = the system resolver; tests replace them).
+	LookupCNAME func(ctx context.Context, host string) (string, error)
+	LookupTXT   func(ctx context.Context, name string) ([]string, error)
 	// DeleteOrgData removes an org's data folder after its rows are gone.
 	DeleteOrgData func(orgID int64) error
 	Log           *slog.Logger
@@ -133,6 +145,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	a.registerMembers(mux)
 	a.registerKeys(mux)
 	a.registerSuper(mux)
+	a.registerBilling(mux)
 	mux.Handle("GET /api/v1/hosts", a.requireSession(a.listHosts))
 	mux.Handle("GET /api/v1/hosts/{id}", a.requireSession(a.getHost))
 	mux.Handle("GET /api/v1/metrics/query_range", a.requireSession(a.queryRange))

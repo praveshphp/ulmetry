@@ -226,7 +226,23 @@ func (a *API) superSavePlan(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		status = http.StatusCreated
 	}
-	writeJSON(w, status, p)
+	// Paid plans get their Stripe prices now, so a problem (a wrong key, a
+	// currency the account can't use) shows up here rather than at checkout.
+	out := struct {
+		sqlstore.Plan
+		Warning string `json:"warning,omitempty"`
+	}{Plan: p}
+	if a.Billing.Enabled() && p.Paid() {
+		saved, err := a.store.GetPlan(r.Context(), p.ID)
+		if err == nil {
+			err = a.Billing.SyncPlan(r.Context(), saved)
+		}
+		if err != nil {
+			a.log.Warn("sync plan to stripe", "plan_id", p.ID, "err", err)
+			out.Warning = "saved, but Stripe prices could not be created: " + err.Error()
+		}
+	}
+	writeJSON(w, status, out)
 }
 
 func (a *API) superDeletePlan(w http.ResponseWriter, r *http.Request) {

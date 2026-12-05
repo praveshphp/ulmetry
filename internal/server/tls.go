@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,6 +26,9 @@ type TLSOptions struct {
 	CertFile   string
 	KeyFile    string
 	HTTPListen string // plain-HTTP port for ACME challenges and redirects (":80"; "" = off)
+	// Allow, if set, lets automatic certificates be issued for more names than
+	// Domains (verified customer status domains).
+	Allow func(host string) bool
 }
 
 // Enabled reports whether HTTPS is configured.
@@ -43,7 +48,7 @@ func setupTLS(o TLSOptions, dataDir, httpsAddr string, log *slog.Logger) (*tls.C
 		}
 		m := &autocert.Manager{
 			Prompt:     autocert.AcceptTOS,
-			HostPolicy: autocert.HostWhitelist(o.Domains...), // never request certs for other names
+			HostPolicy: hostPolicy(o), // never request certs for other names
 			Cache:      autocert.DirCache(cache),
 			Email:      o.Email,
 		}
@@ -119,4 +124,17 @@ func (r *certReloader) get(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 		}
 	}
 	return r.cert, nil
+}
+
+// hostPolicy allows the configured domains plus, when set, the names
+// o.Allow accepts.
+func hostPolicy(o TLSOptions) autocert.HostPolicy {
+	fixed := autocert.HostWhitelist(o.Domains...)
+	return func(ctx context.Context, host string) error {
+		err := fixed(ctx, host)
+		if err != nil && o.Allow != nil && o.Allow(strings.ToLower(host)) {
+			return nil
+		}
+		return err
+	}
 }

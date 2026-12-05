@@ -24,6 +24,7 @@ import (
 	"github.com/praveshphp/ulmetry/internal/api"
 	"github.com/praveshphp/ulmetry/internal/auth"
 	"github.com/praveshphp/ulmetry/internal/backup"
+	"github.com/praveshphp/ulmetry/internal/billing"
 	"github.com/praveshphp/ulmetry/internal/hosts"
 	"github.com/praveshphp/ulmetry/internal/ingest"
 	"github.com/praveshphp/ulmetry/internal/otlp"
@@ -66,6 +67,10 @@ type Config struct {
 	AppDomain           string        // e.g. app.example.com: only the dashboard and API are served there
 	IngestDomain        string        // e.g. ingest.example.com: only agents, OTLP and the installer
 	TrustProxy          bool          // behind a reverse proxy: client IPs from X-Forwarded-For
+	StatusDomain        string        // shared status page name, e.g. status.example.com (/<slug>; customer domains CNAME to it)
+	StripeKey           string        // Stripe secret key ("" = billing off)
+	StripeWebhookSecret string        // signing secret of the Stripe webhook endpoint
+	StripeAPI           string        // Stripe API base URL (tests; default https://api.stripe.com)
 	Log                 *slog.Logger
 }
 
@@ -127,6 +132,11 @@ func Run(ctx context.Context, cfg Config) error {
 	// HTTPS: certificates, plus a plain-HTTP port for challenges and redirects.
 	var tlsCfg *tls.Config
 	var httpHandler http.Handler
+	// Status pages on their own names (shared status domain, customer domains).
+	statusHosts := newStatusHosts(store, cfg.StatusDomain, log)
+	statusHosts.Reload(ctx)
+	cfg.TLS.Allow = statusHosts.Allow
+
 	if cfg.TLS.Enabled() {
 		if tlsCfg, httpHandler, err = setupTLS(cfg.TLS, cfg.DataDir, cfg.Listen, log); err != nil {
 			return err
@@ -163,14 +173,31 @@ func Run(ctx context.Context, cfg Config) error {
 	if cfg.SMTP.Enabled() {
 		mail = func(to, subject, body string) error { return cfg.SMTP.Send([]string{to}, subject, body) }
 	}
+	sessions := auth.NewSessionCache(store, time.Minute)
+	// Billing: Stripe Checkout, the customer portal, daily usage, webhooks.
+	billingSvc := &billing.Service{Store: store, WebhookSecret: cfg.StripeWebhookSecret, Log: log,
+		Changed: func(ctx context.Context) { quotas.Reload(ctx); sessions.Clear() }}
+	if cfg.StripeKey != "" {
+		billingSvc.Client = billing.NewClient(cfg.StripeKey)
+		if cfg.StripeAPI != "" {
+			billingSvc.Client.BaseURL = cfg.StripeAPI
+		}
+	}
+	log.Info("billing", "mode", billingSvc.Describe())
+	if err := seedSaaSPlans(ctx, cfg, store); err != nil {
+		return fmt.Errorf("seed plans: %w", err)
+	}
+
 	minCheck := 0
 	if cfg.SaaS {
 		minCheck = 30
 	}
 	api.New(api.Deps{
-		Store: store, Sessions: auth.NewSessionCache(store, time.Minute), Keys: keys, Hosts: registry, Query: engine, Logs: logs,
+		Store: store, Sessions: sessions, Keys: keys, Hosts: registry, Query: engine, Logs: logs,
 		Uptime: checks, Prober: prober, Alerts: alerts, Traces: traceStore, Backups: backups, Metrics: metrics, AgentConf: agentConf, Stats: stats, DataDir: cfg.DataDir, Started: time.Now(), Notify: dispatcher, Secrets: box, EmailOn: cfg.SMTP.Enabled(),
-		Quota: quotas, Mail: mail, Signup: cfg.Signup, PublicURL: cfg.PublicURL, IngestURL: ingestDomainURL(cfg), TrustProxy: cfg.TrustProxy, MinCheckSeconds: minCheck,
+		Billing: billingSvc, StatusShared: cfg.StatusDomain, StatusTarget: cfg.StatusDomain, ServerNames: serverNames(cfg),
+		StatusDomainsChanged: func() { statusHosts.Reload(context.Background()) },
+		Quota:                quotas, Mail: mail, Signup: cfg.Signup, PublicURL: cfg.PublicURL, IngestURL: ingestDomainURL(cfg), TrustProxy: cfg.TrustProxy, MinCheckSeconds: minCheck,
 		DeleteOrgData: func(orgID int64) error {
 			return deleteOrgData(cfg.DataDir, orgID, metrics, logs, traceStore)
 		},
@@ -181,7 +208,7 @@ func Run(ctx context.Context, cfg Config) error {
 
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           withGRPC(grpcServer, securityHeaders(splitDomains(cfg, mux), tlsCfg != nil)),
+		Handler:           withGRPC(grpcServer, securityHeaders(statusHosts.Wrap(splitDomains(cfg, mux)), tlsCfg != nil)),
 		TLSConfig:         tlsCfg,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
@@ -219,6 +246,7 @@ func Run(ctx context.Context, cfg Config) error {
 	start(traceStore.Run)
 	start(backups.Run)
 	start(quotas.Run)
+	start(billingSvc.Run)
 	start(func(ctx context.Context) { stats.Run(ctx.Done(), time.Minute) })
 	// The pipeline gets its own context: on shutdown it must hand its last
 	// traces to the store before the store closes.

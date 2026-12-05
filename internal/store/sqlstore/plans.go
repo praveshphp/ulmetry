@@ -9,8 +9,10 @@ import (
 	"time"
 )
 
-// Plan is a set of limits an org runs under. 0 means unlimited. The super-
-// admin edits plans in the dashboard; prices arrive with billing (M8).
+// Plan is a set of limits (0 = unlimited) and, since milestone 8, prices.
+// The super-admin edits plans in the dashboard. Prices are in the smallest
+// currency unit (cents) per month; usage above the included amounts is
+// billed through Stripe.
 type Plan struct {
 	ID              int64  `json:"id"`
 	Name            string `json:"name"`
@@ -22,7 +24,26 @@ type Plan struct {
 	MinCheckSeconds int    `json:"min_check_seconds"` // shortest uptime check interval
 	TrialDays       int    `json:"trial_days"`        // new orgs on this plan get a trial this long
 	Default         bool   `json:"default"`           // plan of orgs with no plan set
-	Orgs            int    `json:"orgs"`              // orgs using it (read only)
+
+	Currency             string `json:"currency"`                // ISO code, lower case ("usd")
+	PriceMonthly         int64  `json:"price_monthly"`           // flat fee per month
+	PricePerHost         int64  `json:"price_per_host"`          // per host per month, above IncludedHosts
+	IncludedHosts        int    `json:"included_hosts"`          //
+	PricePerLogGB        int64  `json:"price_per_log_gb"`        // per GB of logs per month, above IncludedLogGB
+	IncludedLogGB        int    `json:"included_log_gb"`         //
+	PricePerMillionSpans int64  `json:"price_per_million_spans"` // per million spans per month, above IncludedMillionSpans
+	IncludedMillionSpans int    `json:"included_million_spans"`  //
+	// StripePrices records the Stripe prices made for this plan (JSON, see
+	// internal/billing); not shown in the API.
+	StripePrices string `json:"-"`
+
+	Orgs int `json:"orgs"` // orgs using it (read only)
+}
+
+// Paid reports whether the plan costs anything (and so needs a
+// subscription).
+func (p Plan) Paid() bool {
+	return p.PriceMonthly > 0 || p.PricePerHost > 0 || p.PricePerLogGB > 0 || p.PricePerMillionSpans > 0
 }
 
 // Validate checks a plan's fields.
@@ -38,22 +59,62 @@ func (p *Plan) Validate() error {
 	if p.TrialDays > 365 {
 		return errors.New("trial can be at most 365 days")
 	}
+	p.Currency = strings.ToLower(strings.TrimSpace(p.Currency))
+	if p.Currency == "" {
+		p.Currency = "usd"
+	}
+	if len(p.Currency) != 3 {
+		return errors.New("currency must be a 3-letter code such as usd or eur")
+	}
+	if p.PriceMonthly < 0 || p.PricePerHost < 0 || p.PricePerLogGB < 0 || p.PricePerMillionSpans < 0 ||
+		p.IncludedHosts < 0 || p.IncludedLogGB < 0 || p.IncludedMillionSpans < 0 {
+		return errors.New("prices and included amounts can't be negative")
+	}
+	if p.StripePrices == "" {
+		p.StripePrices = "{}"
+	}
 	return nil
 }
 
-const planColumns = `p.id, p.name, p.max_hosts, p.samples_per_sec, p.log_bytes_per_day, p.spans_per_day,
-	p.max_checks, p.min_check_seconds, p.trial_days, p.is_default`
+// planCols lists the plan columns in Plan's order, with the value a LEFT
+// JOIN without a plan falls back to. One list keeps every statement in
+// step as fields are added.
+var planCols = []struct{ name, zero string }{
+	{"id", "0"}, {"name", "''"}, {"max_hosts", "0"}, {"samples_per_sec", "0"}, {"log_bytes_per_day", "0"},
+	{"spans_per_day", "0"}, {"max_checks", "0"}, {"min_check_seconds", "0"}, {"trial_days", "0"}, {"is_default", "0"},
+	{"currency", "'usd'"}, {"price_monthly", "0"}, {"price_per_host", "0"}, {"included_hosts", "0"},
+	{"price_per_log_gb", "0"}, {"included_log_gb", "0"}, {"price_per_million_spans", "0"},
+	{"included_million_spans", "0"}, {"stripe_prices", "'{}'"},
+}
+
+// planSelect returns the columns as "p.x, p.y, …" (coalesce: with fallbacks).
+func planSelect(coalesce bool) string {
+	parts := make([]string, len(planCols))
+	for i, c := range planCols {
+		if coalesce {
+			parts[i] = "COALESCE(p." + c.name + ", " + c.zero + ")"
+		} else {
+			parts[i] = "p." + c.name
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// planDest returns pointers to p's fields in planCols order.
+func planDest(p *Plan) []any {
+	return []any{&p.ID, &p.Name, &p.MaxHosts, &p.SamplesPerSec, &p.LogBytesPerDay, &p.SpansPerDay, &p.MaxChecks,
+		&p.MinCheckSeconds, &p.TrialDays, &p.Default, &p.Currency, &p.PriceMonthly, &p.PricePerHost, &p.IncludedHosts,
+		&p.PricePerLogGB, &p.IncludedLogGB, &p.PricePerMillionSpans, &p.IncludedMillionSpans, &p.StripePrices}
+}
 
 func scanPlan(sc interface{ Scan(...any) error }, extra ...any) (Plan, error) {
 	var p Plan
-	dest := append([]any{&p.ID, &p.Name, &p.MaxHosts, &p.SamplesPerSec, &p.LogBytesPerDay, &p.SpansPerDay,
-		&p.MaxChecks, &p.MinCheckSeconds, &p.TrialDays, &p.Default}, extra...)
-	return p, sc.Scan(dest...)
+	return p, sc.Scan(append(planDest(&p), extra...)...)
 }
 
 // ListPlans returns every plan with how many orgs use it.
 func (s *Store) ListPlans(ctx context.Context) ([]Plan, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+planColumns+`,
+	rows, err := s.db.QueryContext(ctx, `SELECT `+planSelect(false)+`,
 		(SELECT COUNT(*) FROM orgs o WHERE o.plan_id = p.id OR (o.plan_id = 0 AND p.is_default = 1))
 		FROM plans p ORDER BY p.name COLLATE NOCASE`)
 	if err != nil {
@@ -73,8 +134,17 @@ func (s *Store) ListPlans(ctx context.Context) ([]Plan, error) {
 	return out, rows.Err()
 }
 
+// GetPlan returns one plan.
+func (s *Store) GetPlan(ctx context.Context, id int64) (Plan, error) {
+	p, err := scanPlan(s.db.QueryRowContext(ctx, `SELECT `+planSelect(false)+` FROM plans p WHERE p.id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return p, ErrNotFound
+	}
+	return p, err
+}
+
 // SavePlan creates (ID 0) or updates a plan. Making it the default clears
-// the flag on the others.
+// the flag on the others. StripePrices is never changed here.
 func (s *Store) SavePlan(ctx context.Context, p Plan) (Plan, error) {
 	if err := p.Validate(); err != nil {
 		return p, err
@@ -85,24 +155,54 @@ func (s *Store) SavePlan(ctx context.Context, p Plan) (Plan, error) {
 				return err
 			}
 		}
-		args := []any{p.Name, p.MaxHosts, p.SamplesPerSec, p.LogBytesPerDay, p.SpansPerDay, p.MaxChecks, p.MinCheckSeconds, p.TrialDays, p.Default}
+		// Every column except id and stripe_prices (the first and last; Stripe
+		// prices are only changed by SetPlanStripePrices), in planCols order.
+		cols := planCols[1 : len(planCols)-1]
+		names := make([]string, 0, len(cols))
+		for _, c := range cols {
+			names = append(names, c.name)
+		}
+		dest := planDest(&p)
+		args := dest[1 : len(dest)-1]
+		vals := make([]any, len(args))
+		for i, a := range args {
+			vals[i] = derefAny(a)
+		}
 		if p.ID == 0 {
-			res, err := tx.ExecContext(ctx, `INSERT INTO plans (name, max_hosts, samples_per_sec, log_bytes_per_day, spans_per_day,
-				max_checks, min_check_seconds, trial_days, is_default, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				append(args, time.Now().Unix())...)
+			res, err := tx.ExecContext(ctx, `INSERT INTO plans (`+strings.Join(names, ", ")+`, created_at)
+				VALUES (`+strings.Repeat("?, ", len(names))+`?)`, append(vals, time.Now().Unix())...)
 			if err != nil {
 				return err
 			}
 			p.ID, err = res.LastInsertId()
 			return err
 		}
-		return affectedOne(tx.ExecContext(ctx, `UPDATE plans SET name = ?, max_hosts = ?, samples_per_sec = ?, log_bytes_per_day = ?,
-			spans_per_day = ?, max_checks = ?, min_check_seconds = ?, trial_days = ?, is_default = ? WHERE id = ?`, append(args, p.ID)...))
+		return affectedOne(tx.ExecContext(ctx, `UPDATE plans SET `+strings.Join(names, " = ?, ")+` = ? WHERE id = ?`, append(vals, p.ID)...))
 	})
 	if isUnique(err) {
 		return p, fmt.Errorf("plan %q: %w", p.Name, ErrExists)
 	}
 	return p, err
+}
+
+// SetPlanStripePrices records the Stripe prices made for a plan.
+func (s *Store) SetPlanStripePrices(ctx context.Context, id int64, prices string) error {
+	return affectedOne(s.db.ExecContext(ctx, `UPDATE plans SET stripe_prices = ? WHERE id = ?`, prices, id))
+}
+
+// derefAny turns a pointer from planDest into its value for an INSERT.
+func derefAny(p any) any {
+	switch v := p.(type) {
+	case *int64:
+		return *v
+	case *int:
+		return *v
+	case *string:
+		return *v
+	case *bool:
+		return *v
+	}
+	panic(fmt.Sprintf("plan field of type %T", p))
 }
 
 // ErrPlanInUse: a plan can't be deleted while orgs use it.
@@ -133,10 +233,7 @@ type OrgLimit struct {
 // OrgLimits returns every org's effective plan (its own, else the default).
 func (s *Store) OrgLimits(ctx context.Context) ([]OrgLimit, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT o.id, o.trial_ends_at, o.suspended_at > 0,
-		       COALESCE(p.id, 0), COALESCE(p.name, ''), COALESCE(p.max_hosts, 0), COALESCE(p.samples_per_sec, 0),
-		       COALESCE(p.log_bytes_per_day, 0), COALESCE(p.spans_per_day, 0), COALESCE(p.max_checks, 0),
-		       COALESCE(p.min_check_seconds, 0), COALESCE(p.trial_days, 0), COALESCE(p.is_default, 0)
+		SELECT o.id, o.trial_ends_at, o.suspended_at > 0, `+planSelect(true)+`
 		FROM orgs o
 		LEFT JOIN plans p ON p.id = CASE WHEN o.plan_id != 0 THEN o.plan_id ELSE (SELECT id FROM plans WHERE is_default = 1) END`)
 	if err != nil {
@@ -147,9 +244,7 @@ func (s *Store) OrgLimits(ctx context.Context) ([]OrgLimit, error) {
 	for rows.Next() {
 		var l OrgLimit
 		var trial int64
-		p := &l.Plan
-		if err := rows.Scan(&l.OrgID, &trial, &l.Suspended, &p.ID, &p.Name, &p.MaxHosts, &p.SamplesPerSec,
-			&p.LogBytesPerDay, &p.SpansPerDay, &p.MaxChecks, &p.MinCheckSeconds, &p.TrialDays, &p.Default); err != nil {
+		if err := rows.Scan(append([]any{&l.OrgID, &trial, &l.Suspended}, planDest(&l.Plan)...)...); err != nil {
 			return nil, err
 		}
 		l.TrialEndsAt = timeOrZero(trial)

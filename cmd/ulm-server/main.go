@@ -47,6 +47,7 @@ Run "ulm-server <command> -h" for a command's flags.
 Some flags also read an env var; "-h" on a command shows which (e.g. -data → ULM_DATA).
 Email alerts and account emails use ULM_SMTP_HOST, ULM_SMTP_PORT (587), ULM_SMTP_USER, ULM_SMTP_PASS, ULM_SMTP_FROM.
 Channel secrets are encrypted with ULM_SECRET_KEY or <data>/secret.key (back it up).
+Billing (paid plans through Stripe) uses ULM_STRIPE_SECRET_KEY and ULM_STRIPE_WEBHOOK_SECRET.
 `
 
 func main() {
@@ -133,6 +134,7 @@ func cmdServe(args []string) error {
 	appDomain := fs.String("app-domain", os.Getenv("ULM_APP_DOMAIN"), "dashboard name, e.g. app.example.com; only the dashboard is served there (env ULM_APP_DOMAIN)")
 	ingestDomain := fs.String("ingest-domain", os.Getenv("ULM_INGEST_DOMAIN"), "data intake name, e.g. ingest.example.com; only agents, OTLP and the installer are served there (env ULM_INGEST_DOMAIN)")
 	trustProxy := fs.Bool("trust-proxy", os.Getenv("ULM_TRUST_PROXY") == "1", "behind a reverse proxy: take client IPs (for login rate limits) from X-Forwarded-For (env ULM_TRUST_PROXY=1)")
+	statusDomain := fs.String("status-domain", os.Getenv("ULM_STATUS_DOMAIN"), "shared name for public status pages, e.g. status.example.com (/<org>); customers point their own status domain here with a CNAME (env ULM_STATUS_DOMAIN)")
 	debug := fs.Bool("debug", false, "debug logging")
 	fs.Parse(args)
 	switch *signup {
@@ -165,6 +167,9 @@ func cmdServe(args []string) error {
 		BackupDir: *backupDir, BackupEvery: *backupEvery, BackupKeep: *backupKeep,
 		TLS:    server.TLSOptions{Domains: splitList(*tlsDomains), Email: *tlsEmail, CertFile: *tlsCert, KeyFile: *tlsKey, HTTPListen: *httpListen},
 		Signup: *signup, SaaS: *saas, AppDomain: *appDomain, IngestDomain: *ingestDomain, TrustProxy: *trustProxy,
+		StatusDomain: *statusDomain,
+		// Billing keys are secrets: environment only, never flags (flags show in ps).
+		StripeKey: os.Getenv("ULM_STRIPE_SECRET_KEY"), StripeWebhookSecret: os.Getenv("ULM_STRIPE_WEBHOOK_SECRET"), StripeAPI: os.Getenv("ULM_STRIPE_API"),
 	})
 }
 

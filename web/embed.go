@@ -4,6 +4,7 @@ package web
 
 import (
 	"embed"
+	"html"
 	"io/fs"
 	"net/http"
 	"path"
@@ -55,4 +56,16 @@ func Handler() http.Handler {
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Write(index)
 	})
+}
+
+// StatusIndex returns index.html marked to show the public status page
+// with slug (for status pages on their own domain, where "/" is the status
+// page). The slug is HTML-escaped; it is also a plain [a-z0-9-] slug.
+func StatusIndex(slug string) ([]byte, bool) {
+	index, err := fs.ReadFile(distFS, "dist/index.html")
+	if err != nil {
+		return nil, false
+	}
+	meta := `<meta name="ulm-status" content="` + html.EscapeString(slug) + `">`
+	return []byte(strings.Replace(string(index), "<head>", "<head>"+meta, 1)), true
 }
