@@ -123,6 +123,7 @@ type Registry struct {
 	// yet is registered (the plan's host limit); count returns how many
 	// hosts the org has.
 	AllowNew func(orgID int64, count func() int) error
+	newMu    sync.Mutex // serialises new-host checks with their insert
 }
 
 // NewRegistry returns an empty registry backed by store.
@@ -156,6 +157,10 @@ func (r *Registry) Observe(ctx context.Context, h sqlstore.Host) (int64, error) 
 
 	// Slow path, outside the lock so other hosts aren't blocked by disk I/O.
 	if !ok && r.AllowNew != nil {
+		// Check and insert under one lock: hosts arriving together must not
+		// all see the count from before any of them was added.
+		r.newMu.Lock()
+		defer r.newMu.Unlock()
 		if err := r.checkNew(ctx, h); err != nil {
 			return 0, err
 		}

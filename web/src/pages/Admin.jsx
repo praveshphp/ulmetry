@@ -1,0 +1,273 @@
+// Admin: the super-admin backend. Every organisation (plan, trial,
+// suspension, deletion), plans and their limits, users, and the server's
+// own health and backups.
+import { useEffect, useState } from 'preact/hooks';
+import { api } from '../api.js';
+import { Badge } from '../components/Form.jsx';
+import { fmtBytes, fmtDateTime } from '../format.js';
+import { navigate } from '../router.jsx';
+import { Server } from './Server.jsx';
+
+export function Admin({ me, tab = 'orgs', onUnauthorized }) {
+  const tabs = [['orgs', 'Organisations'], ['plans', 'Plans'], ['users', 'Users'], ['server', 'Server']];
+  return (
+    <>
+      <div class="page-head"><h1>Admin</h1><span class="muted small">Everything on this server</span></div>
+      <div class="tabs" role="tablist">
+        {tabs.map(([k, l]) => (
+          <button role="tab" aria-selected={tab === k} class={tab === k ? 'on' : ''} onClick={() => navigate(k === 'orgs' ? '/admin' : `/admin/${k}`)}>{l}</button>
+        ))}
+      </div>
+      {tab === 'orgs' && <Orgs onUnauthorized={onUnauthorized} />}
+      {tab === 'plans' && <Plans onUnauthorized={onUnauthorized} />}
+      {tab === 'users' && <Users me={me} onUnauthorized={onUnauthorized} />}
+      {tab === 'server' && <Server onUnauthorized={onUnauthorized} embedded />}
+    </>
+  );
+}
+
+function useAct(reload) {
+  const [msg, setMsg] = useState(null);
+  const act = async (fn, ok) => {
+    setMsg(null);
+    try {
+      const res = await fn();
+      await reload();
+      if (ok) setMsg({ kind: 'good', text: typeof ok === 'function' ? ok(res) : ok });
+    } catch (e) {
+      setMsg({ kind: 'critical', text: e.message });
+    }
+  };
+  const view = msg && <div class={`callout ${msg.kind}`} role="status">{msg.text}</div>;
+  return [act, view, setMsg];
+}
+
+function Search({ value, onInput, placeholder }) {
+  return <input class="input search-input" type="search" placeholder={placeholder} value={value} onInput={(e) => onInput(e.target.value)} aria-label={placeholder} />;
+}
+
+// ---- Organisations ----
+
+function Orgs({ onUnauthorized }) {
+  const [q, setQ] = useState('');
+  const [orgs, setOrgs] = useState(null);
+  const [plans, setPlans] = useState([]);
+  const [error, setError] = useState(null);
+  const [deleting, setDeleting] = useState(null); // { id, slug, typed }
+  const load = () => Promise.all([api.superOrgs(q), api.superPlans()])
+    .then(([o, p]) => { setOrgs(o.orgs); setPlans(p.plans); setError(null); })
+    .catch((e) => (e.message === 'not logged in' ? onUnauthorized() : setError(e.message)));
+  useEffect(() => { const t = setTimeout(load, 200); return () => clearTimeout(t); }, [q]);
+  const [act, msgView] = useAct(load);
+  if (!orgs) return error ? <div class="card empty">{error}</div> : <div class="muted">Loading…</div>;
+  const defaultPlan = plans.find((p) => p.default);
+
+  return (
+    <>
+      {msgView}
+      <div class="toolbar"><Search value={q} onInput={setQ} placeholder="Search name, slug or member email" /><span class="muted small">{orgs.length} shown</span></div>
+      <div class="card table-card">
+        <table class="data-table">
+          <thead><tr><th>Organisation</th><th>Owner</th><th>Plan</th><th class="r">Members</th><th class="r">Hosts</th><th class="r">Today</th><th>Trial</th><th>Status</th><th /></tr></thead>
+          <tbody>
+            {orgs.map((o) => {
+              const t = o.quota?.today || {};
+              const trialOver = o.trial_ends_at && new Date(o.trial_ends_at) < new Date();
+              return (
+                <tr>
+                  <td><b>{o.name}</b><div class="muted small mono">{o.slug} · #{o.id}</div></td>
+                  <td class="muted">{o.owner || '–'}</td>
+                  <td>
+                    <select class="input inline" aria-label={`Plan of ${o.name}`} value={o.plan_id}
+                      onChange={(e) => act(() => api.superUpdateOrg(o.id, { plan_id: Number(e.target.value) }), `${o.name}: plan changed.`)}>
+                      <option value={0}>Default{defaultPlan ? ` (${defaultPlan.name})` : ' (no limits)'}</option>
+                      {plans.map((p) => <option value={p.id}>{p.name}</option>)}
+                    </select>
+                  </td>
+                  <td class="r num">{o.members}</td>
+                  <td class="r num">{o.hosts}</td>
+                  <td class="r small">{fmtBytes(t.log_bytes || 0)} logs<br />{(t.spans || 0).toLocaleString()} spans
+                    {o.quota?.over?.length > 0 && <div class="text-critical">over: {o.quota.over.join(', ')}</div>}</td>
+                  <td class="small">
+                    {o.trial_ends_at ? <span class={trialOver ? 'text-critical' : ''}>{trialOver ? 'ended ' : 'until '}{fmtDateTime(o.trial_ends_at)}</span> : <span class="muted">–</span>}
+                    <div><button class="btn ghost small-btn" onClick={() => act(() => api.superUpdateOrg(o.id, { extend_trial_days: 14 }), `${o.name}: trial extended by 14 days.`)}>+14 days</button></div>
+                  </td>
+                  <td>{o.suspended ? <><Badge kind="critical">Suspended</Badge><div class="muted small">{o.suspended}</div></> : <Badge kind="good">Active</Badge>}</td>
+                  <td class="r">
+                    {o.suspended
+                      ? <button class="btn ghost" onClick={() => act(() => api.superUpdateOrg(o.id, { suspend: false }), `${o.name} resumed.`)}>Resume</button>
+                      : <SuspendButton onSuspend={(reason) => act(() => api.superUpdateOrg(o.id, { suspend: true, reason }), `${o.name} suspended.`)} />}
+                    {deleting?.id === o.id ? (
+                      <span class="confirm">Type <code>{o.slug}</code>:
+                        <input class="input inline" value={deleting.typed} onInput={(e) => setDeleting({ ...deleting, typed: e.target.value })} aria-label="Type the slug to confirm" />
+                        <button class="btn danger" disabled={deleting.typed !== o.slug}
+                          onClick={() => { setDeleting(null); act(() => api.superDeleteOrg(o.id, o.slug), (r) => r?.warning || `${o.name} and all its data deleted.`); }}>Delete</button>
+                        <button class="btn ghost" onClick={() => setDeleting(null)}>Cancel</button>
+                      </span>
+                    ) : <button class="btn ghost" onClick={() => setDeleting({ id: o.id, typed: '' })}>Delete…</button>}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p class="muted small">Suspended organisations and ended trials can still sign in and read their data, but nothing new is accepted and settings are read-only. Deleting removes every record and data file of the organisation; it can't be undone (except from a backup).</p>
+    </>
+  );
+}
+
+function SuspendButton({ onSuspend }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  if (!open) return <button class="btn ghost" onClick={() => setOpen(true)}>Suspend…</button>;
+  return (
+    <span class="confirm">
+      <input class="input inline" placeholder="Reason shown to the org" value={reason} onInput={(e) => setReason(e.target.value)} aria-label="Suspension reason" />
+      <button class="btn danger" onClick={() => { setOpen(false); onSuspend(reason); }}>Suspend</button>
+      <button class="btn ghost" onClick={() => setOpen(false)}>Cancel</button>
+    </span>
+  );
+}
+
+// ---- Plans ----
+
+const GB = 1024 ** 3;
+const emptyPlan = { id: 0, name: '', max_hosts: 0, samples_per_sec: 0, log_bytes_per_day: 0, spans_per_day: 0, max_checks: 0, min_check_seconds: 0, trial_days: 0, default: false };
+const unlimited = (v, fmt = (x) => x.toLocaleString()) => (v ? fmt(v) : '∞');
+
+function Plans({ onUnauthorized }) {
+  const [plans, setPlans] = useState(null);
+  const [error, setError] = useState(null);
+  const [edit, setEdit] = useState(null);
+  const load = () => api.superPlans().then((r) => { setPlans(r.plans); setError(null); })
+    .catch((e) => (e.message === 'not logged in' ? onUnauthorized() : setError(e.message)));
+  useEffect(() => { load(); }, []);
+  const [act, msgView] = useAct(load);
+  if (!plans) return error ? <div class="card empty">{error}</div> : <div class="muted">Loading…</div>;
+  return (
+    <>
+      {msgView}
+      <div class="card table-card">
+        <div class="panel-head"><h2>Plans</h2><button class="btn primary" onClick={() => setEdit({ ...emptyPlan })}>New plan</button></div>
+        {plans.length === 0 ? <p class="muted">No plans yet: every organisation runs without limits. Create one and make it the default to apply limits to new and existing organisations.</p> : (
+          <table class="data-table">
+            <thead><tr><th>Plan</th><th class="r">Hosts</th><th class="r">Samples/s</th><th class="r">Logs/day</th><th class="r">Spans/day</th><th class="r">Checks</th><th class="r">Min interval</th><th class="r">Trial</th><th class="r">Orgs</th><th /></tr></thead>
+            <tbody>
+              {plans.map((p) => (
+                <tr>
+                  <td><b>{p.name}</b>{p.default && <span class="tag">default</span>}</td>
+                  <td class="r num">{unlimited(p.max_hosts)}</td>
+                  <td class="r num">{unlimited(p.samples_per_sec)}</td>
+                  <td class="r num">{unlimited(p.log_bytes_per_day, (v) => fmtBytes(v))}</td>
+                  <td class="r num">{unlimited(p.spans_per_day)}</td>
+                  <td class="r num">{unlimited(p.max_checks)}</td>
+                  <td class="r num">{p.min_check_seconds ? `${p.min_check_seconds} s` : '–'}</td>
+                  <td class="r num">{p.trial_days ? `${p.trial_days} d` : '–'}</td>
+                  <td class="r num">{p.orgs}</td>
+                  <td class="r">
+                    <button class="btn ghost" onClick={() => setEdit({ ...p })}>Edit</button>
+                    <button class="btn ghost" disabled={p.orgs > 0} title={p.orgs > 0 ? 'Move its organisations first' : undefined}
+                      onClick={() => act(() => api.superDeletePlan(p.id), `${p.name} deleted.`)}>Delete</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+      {edit && <PlanEditor plan={edit} onCancel={() => setEdit(null)}
+        onSave={(p) => act(async () => { await api.superSavePlan(p); setEdit(null); }, `${p.name} saved.`)} />}
+    </>
+  );
+}
+
+function PlanEditor({ plan, onSave, onCancel }) {
+  const [p, setP] = useState({ ...plan, log_gb: plan.log_bytes_per_day ? +(plan.log_bytes_per_day / GB).toFixed(3) : 0 });
+  const num = (k) => (e) => setP({ ...p, [k]: e.target.value === '' ? 0 : Number(e.target.value) });
+  const field = (k, label, hint, step = 1) => (
+    <label>{label}<input type="number" min="0" step={step} value={p[k]} onInput={num(k)} />{hint && <span class="field-hint">{hint}</span>}</label>
+  );
+  const submit = (e) => {
+    e.preventDefault();
+    const { log_gb, orgs, ...rest } = p;
+    onSave({ ...rest, log_bytes_per_day: Math.round(log_gb * GB) });
+  };
+  return (
+    <form class="card editor" onSubmit={submit}>
+      <h2>{plan.id ? `Edit ${plan.name}` : 'New plan'}</h2>
+      <p class="muted small">0 means unlimited. Changes apply to every organisation on the plan within seconds.</p>
+      <div class="form-grid">
+        <label>Name<input required maxLength={60} value={p.name} onInput={(e) => setP({ ...p, name: e.target.value })} /></label>
+        {field('max_hosts', 'Hosts')}
+        {field('samples_per_sec', 'Metric samples per second', 'one host sends about 10–40')}
+        {field('log_gb', 'Log GB per day', 'message text, UTC days', 0.001)}
+        {field('spans_per_day', 'Trace spans per day')}
+        {field('max_checks', 'Uptime checks')}
+        {field('min_check_seconds', 'Shortest check interval (s)')}
+        {field('trial_days', 'Trial days', 'new orgs on this plan; data stops when it ends')}
+      </div>
+      <div class="check-row"><input id="pdef" type="checkbox" checked={p.default} onChange={(e) => setP({ ...p, default: e.target.checked })} /><label for="pdef">Default plan (new organisations, and those without a plan)</label></div>
+      <div class="form-actions"><button class="btn primary" type="submit">Save plan</button><button class="btn ghost" type="button" onClick={onCancel}>Cancel</button></div>
+    </form>
+  );
+}
+
+// ---- Users ----
+
+function Users({ me, onUnauthorized }) {
+  const [q, setQ] = useState('');
+  const [users, setUsers] = useState(null);
+  const [error, setError] = useState(null);
+  const [link, setLink] = useState(null);
+  const load = () => api.superUsers(q).then((r) => { setUsers(r.users); setError(null); })
+    .catch((e) => (e.message === 'not logged in' ? onUnauthorized() : setError(e.message)));
+  useEffect(() => { const t = setTimeout(load, 200); return () => clearTimeout(t); }, [q]);
+  const [act, msgView] = useAct(load);
+  if (!users) return error ? <div class="card empty">{error}</div> : <div class="muted">Loading…</div>;
+  return (
+    <>
+      {msgView}
+      {link && <div class="callout good"><p>Password reset link for <b>{link.email}</b> (works once, for an hour). Send it to them privately:</p><pre class="mono wrap">{link.url}</pre></div>}
+      <div class="toolbar"><Search value={q} onInput={setQ} placeholder="Search email" /><span class="muted small">{users.length} shown</span></div>
+      <div class="card table-card">
+        <table class="data-table">
+          <thead><tr><th>Email</th><th class="r">Orgs</th><th>Email confirmed</th><th>Two-factor</th><th>Super-admin</th><th>Joined</th><th /></tr></thead>
+          <tbody>
+            {users.map((u) => {
+              const self = u.id === me.user.id;
+              return (
+                <tr>
+                  <td>{u.email}{self && <span class="tag">you</span>}</td>
+                  <td class="r num">{u.orgs}</td>
+                  <td>{u.verified ? 'Yes' : <button class="btn ghost small-btn" onClick={() => act(() => api.superUpdateUser(u.id, { verified: true }), `${u.email} marked as confirmed.`)}>Mark confirmed</button>}</td>
+                  <td>{u.two_factor ? <>On <button class="btn ghost small-btn" onClick={() => act(() => api.superUpdateUser(u.id, { disable_2fa: true }), `Two-factor login turned off for ${u.email}.`)}>Turn off</button></> : <span class="muted">Off</span>}</td>
+                  <td>
+                    <input type="checkbox" checked={u.super_admin} disabled={self} aria-label={`Super-admin: ${u.email}`}
+                      onChange={(e) => act(() => api.superUpdateUser(u.id, { super_admin: e.target.checked }), `${u.email}: ${e.target.checked ? 'now' : 'no longer'} a super-admin.`)} />
+                  </td>
+                  <td class="muted">{fmtDateTime(u.created_at)}</td>
+                  <td class="r">
+                    <button class="btn ghost" onClick={() => act(async () => { const r = await api.superResetLink(u.id); setLink({ email: u.email, url: r.link }); })}>Reset link</button>
+                    {!self && <DeleteUser email={u.email} onDelete={() => act(() => api.superDeleteUser(u.id), `${u.email} deleted.`)} />}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+function DeleteUser({ email, onDelete }) {
+  const [asking, setAsking] = useState(false);
+  if (!asking) return <button class="btn ghost" onClick={() => setAsking(true)}>Delete</button>;
+  return (
+    <span class="confirm">Delete {email}?
+      <button class="btn danger" onClick={() => { setAsking(false); onDelete(); }}>Yes</button>
+      <button class="btn ghost" onClick={() => setAsking(false)}>No</button>
+    </span>
+  );
+}

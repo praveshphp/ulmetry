@@ -3,7 +3,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { api } from './api.js';
 import { Logo } from './components/Logo.jsx';
 import { Host } from './pages/Host.jsx';
-import { Login } from './pages/Login.jsx';
+import { Forgot, Invite, Login, Reset, Signup, Verify } from './pages/Login.jsx';
 import { Logs } from './pages/Logs.jsx';
 import { Alerts } from './pages/Alerts.jsx';
 import { APM } from './pages/APM.jsx';
@@ -12,7 +12,8 @@ import { StatusPublic } from './pages/StatusPublic.jsx';
 import { Uptime } from './pages/Uptime.jsx';
 import { Overview } from './pages/Overview.jsx';
 import { Dashboards } from './pages/Dashboards.jsx';
-import { Server } from './pages/Server.jsx';
+import { Admin } from './pages/Admin.jsx';
+import { Settings } from './pages/Settings.jsx';
 import { Setup } from './pages/Setup.jsx';
 import { Trace } from './pages/Trace.jsx';
 import { Link, navigate, usePath } from './router.jsx';
@@ -46,6 +47,9 @@ function useTheme() {
   return [theme, toggle];
 }
 
+// Pages reachable without a session (links from emails, sign-up).
+const PUBLIC = { '/signup': Signup, '/forgot': Forgot, '/reset': Reset, '/verify': Verify, '/invite': Invite };
+
 function App() {
   const path = usePath();
   const [me, setMe] = useState(undefined); // undefined = checking, null = logged out
@@ -56,28 +60,37 @@ function App() {
   }, []);
 
   const loggedOut = () => setMe(null);
+  const onLogin = (m) => { setMe(m); if (path === '/login' || PUBLIC[path]) navigate('/'); };
 
   // The public status page needs no login and has no app chrome.
   const statusMatch = path.match(/^\/status\/([a-z0-9-]+)$/i);
   if (statusMatch) return <StatusPublic slug={statusMatch[1]} />;
 
+  // Email links work whether or not someone is signed in.
+  const Public = PUBLIC[path];
+  if (Public && (me === null || path === '/invite' || path === '/verify')) return <Public onLogin={onLogin} />;
+
   if (me === undefined) return null;
-  if (me === null) {
-    return <Login onLogin={(m) => { setMe(m); if (path === '/login') navigate('/'); }} />;
-  }
+  if (me === null) return <Login onLogin={onLogin} />;
 
   const hostMatch = path.match(/^\/hosts\/(\d+)$/);
   const checkMatch = path.match(/^\/uptime\/(\d+)$/);
   const apmMatch = path.match(/^\/apm(?:\/(.+))?$/);
   const traceMatch = path.match(/^\/traces\/([0-9a-fA-F]{32})$/);
   const dashMatch = path.match(/^\/dashboards(?:\/(\d+))?$/);
-  const section = path.startsWith('/logs') ? 'logs' : path.startsWith('/uptime') ? 'uptime' : path.startsWith('/alerts') ? 'alerts'
-    : apmMatch || traceMatch ? 'apm' : path === '/setup' ? 'setup' : path === '/server' ? 'server' : dashMatch ? 'dashboards' : 'hosts';
+  const settingsMatch = path.match(/^\/settings(?:\/(members|keys|account))?$/);
+  const adminMatch = path.match(/^\/admin(?:\/(plans|users|server))?$/);
+  // Without an org (removed from it), or while the org demands 2FA the
+  // user hasn't set up, only the account page works.
+  const blocked = !me.org || me.needs_2fa;
+  const section = blocked ? 'settings' : path.startsWith('/logs') ? 'logs' : path.startsWith('/uptime') ? 'uptime' : path.startsWith('/alerts') ? 'alerts'
+    : apmMatch || traceMatch ? 'apm' : path === '/setup' ? 'setup' : settingsMatch ? 'settings' : adminMatch || path === '/server' ? 'admin' : dashMatch ? 'dashboards' : 'hosts';
   let page;
-  if (traceMatch) page = <Trace id={traceMatch[1]} />;
+  if (section === 'settings') page = <Settings me={me} tab={blocked ? 'account' : settingsMatch?.[1] || 'org'} onMe={setMe} onUnauthorized={loggedOut} />;
+  else if (section === 'admin' && me.user.super_admin) page = <Admin me={me} tab={path === '/server' ? 'server' : adminMatch?.[1] || 'orgs'} onUnauthorized={loggedOut} />;
+  else if (traceMatch) page = <Trace id={traceMatch[1]} />;
   else if (dashMatch) page = <Dashboards id={dashMatch[1]} theme={theme} onUnauthorized={loggedOut} />;
-  else if (section === 'server') page = <Server onUnauthorized={loggedOut} />;
-  else if (section === 'setup') page = <Setup />;
+  else if (section === 'setup') page = <Setup me={me} />;
   else if (hostMatch) page = <Host id={hostMatch[1]} theme={theme} onUnauthorized={loggedOut} />;
   else if (checkMatch) page = <CheckDetail id={checkMatch[1]} theme={theme} onUnauthorized={loggedOut} />;
   else if (apmMatch) page = <APM service={apmMatch[1]} theme={theme} onUnauthorized={loggedOut} />;
@@ -91,23 +104,70 @@ function App() {
     setMe(null);
   };
 
+  const links = blocked ? [['/settings/account', 'settings', 'Settings']] : [
+    ['/', 'hosts', 'Hosts'], ['/dashboards', 'dashboards', 'Dashboards'], ['/logs', 'logs', 'Logs'], ['/apm', 'apm', 'APM'],
+    ['/uptime', 'uptime', 'Uptime'], ['/alerts', 'alerts', 'Alerts'], ['/setup', 'setup', 'Setup'], ['/settings', 'settings', 'Settings'],
+  ];
+  if (me.user.super_admin) links.push(['/admin', 'admin', 'Admin']);
+
   return (
     <>
       <header class="topbar">
         <Link href="/" class="brand"><Logo /> Ulmetry</Link>
         <nav>
-          {[['/', 'hosts', 'Hosts'], ['/dashboards', 'dashboards', 'Dashboards'], ['/logs', 'logs', 'Logs'], ['/apm', 'apm', 'APM'], ['/uptime', 'uptime', 'Uptime'], ['/alerts', 'alerts', 'Alerts'], ['/setup', 'setup', 'Setup'], ...(me.user.admin ? [['/server', 'server', 'Server']] : [])].map(([href, key, label]) => (
+          {links.map(([href, key, label]) => (
             <Link href={href} class={section === key ? 'active' : ''} aria-current={section === key ? 'page' : undefined}>{label}</Link>
           ))}
         </nav>
         <span class="spacer" />
-        <span class="who">{me.org.name} · {me.user.email}</span>
+        <OrgSwitcher me={me} onMe={(m) => { setMe(m); navigate('/'); }} />
+        <span class="who">{me.user.email}</span>
         <button class="btn ghost" onClick={toggleTheme} aria-label="Toggle dark mode">{theme === 'dark' ? '☀' : '☾'}</button>
         <button class="btn" onClick={logout}>Sign out</button>
       </header>
-      <main>{page}</main>
+      <main>
+        <Notices me={me} />
+        {page}
+      </main>
     </>
   );
+}
+
+// OrgSwitcher shows the open org; with several, it switches between them.
+function OrgSwitcher({ me, onMe }) {
+  if (!me.org) return <span class="who">No organisation</span>;
+  if (me.orgs.length < 2) return <span class="who org-name">{me.org.name}</span>;
+  const change = async (e) => {
+    try {
+      onMe(await api.switchOrg(Number(e.target.value)));
+    } catch {
+      e.target.value = me.org.id;
+    }
+  };
+  return (
+    <select class="input inline org-switch" value={me.org.id} onChange={change} aria-label="Organisation">
+      {me.orgs.map((o) => <option value={o.id}>{o.name}</option>)}
+    </select>
+  );
+}
+
+// Notices are org-wide warnings: suspension, trial, limits, 2FA.
+function Notices({ me }) {
+  const out = [];
+  const q = me.quota;
+  if (!me.org) {
+    out.push(['warning', <>You are not a member of any organisation{me.can_create_orgs ? ': create one under Settings, or' : ''} ask for an invitation.</>]);
+  } else {
+    if (me.org.suspended) out.push(['critical', <>This organisation is suspended ({me.org.suspended}). Data is not accepted and settings are read-only.</>]);
+    else if (q?.blocked) out.push(['critical', q.blocked]);
+    if (me.needs_2fa) out.push(['warning', <>{me.org.name} requires two-factor login. Set it up below to open the dashboard.</>]);
+    if (me.org.trial_ends_at && !q?.blocked) {
+      const days = Math.ceil((me.org.trial_ends_at * 1000 - Date.now()) / 86400000);
+      if (days <= 7) out.push(['warning', <>Your free trial ends in {days} day{days === 1 ? '' : 's'}.</>]);
+    }
+    if (q?.over?.length) out.push(['warning', <>Over the plan limit for {q.over.join(', ')}: new data of that kind is being dropped. See <Link href="/settings">Settings</Link>.</>]);
+  }
+  return out.map(([kind, text]) => <div class={`callout ${kind}`} role="status">{text}</div>);
 }
 
 render(<App />, document.getElementById('app'));

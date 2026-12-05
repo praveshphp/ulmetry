@@ -298,3 +298,27 @@ func TestUsage(t *testing.T) {
 		t.Fatalf("usage = %+v, %v", got, err)
 	}
 }
+
+func TestSuspendedOrgsSkipChecksAndRules(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	a, _ := s.CreateOrg(ctx, "A", "a")
+	b, _ := s.CreateOrg(ctx, "B", "b")
+	for _, o := range []int64{a.ID, b.ID} {
+		if _, err := s.CreateCheck(ctx, Check{OrgID: o, Name: "c", Kind: "tcp", Target: "127.0.0.1:1", IntervalSeconds: 60, TimeoutSeconds: 5, Enabled: true, FailuresToAlert: 2}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.SuspendOrg(ctx, b.ID, true, "")
+	checks, _ := s.EnabledChecks(ctx)
+	if len(checks) != 1 || checks[0].OrgID != a.ID {
+		t.Fatalf("checks = %+v", checks)
+	}
+	s.SeedDefaultRules(ctx)
+	rules, _ := s.EnabledRules(ctx)
+	for _, r := range rules {
+		if r.OrgID == b.ID {
+			t.Fatal("rule of a suspended org loaded")
+		}
+	}
+}

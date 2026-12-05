@@ -132,6 +132,9 @@ func (a *API) superUpdateOrg(w http.ResponseWriter, r *http.Request) {
 	if a.Quota != nil {
 		a.Quota.Reload(ctx) // ingest sees the change at once
 	}
+	if a.Uptime != nil && req.Suspend != nil {
+		a.Uptime.Reload() // a suspended org's checks stop (and resume) now
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

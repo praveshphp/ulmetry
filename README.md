@@ -127,14 +127,23 @@ Channel secrets (bot tokens, webhook URLs) are encrypted with `ULM_SECRET_KEY`, 
 - **Long-term history:** metrics are kept raw for 15 days, then as 1-minute averages for 90 days and 1-hour averages for a year (`-retention`, `-retention-1m`, `-retention-1h`). Charts pick the right resolution automatically, so a 90-day chart loads as fast as a 1-hour one. Host and uptime pages offer 30d and 90d ranges.
 - **Agent config from the dashboard:** under **Setup → Server agent** (all hosts) or at the bottom of a host page (that host only), write YAML for log files, checks, APM routes and intervals. Agents pick it up within about 10 seconds and restart their collectors without restarting the process. The server URL, key and local paths can never be set this way.
 
+### Accounts, teams and API keys
+
+- **Settings → Members:** invite people by email (or copy the link when the server has no SMTP) as owner, admin or viewer. One login can belong to several organisations; switch between them at the top right.
+- **Settings → My account:** change your password and switch on **two-factor login** (authenticator app, with 10 recovery codes). Owners can require it for everyone in the organisation.
+- **Settings → API keys:** create and revoke ingest keys (agents, OpenTelemetry) and read keys (`Authorization: Bearer` on the API), with the last time each was used.
+- **Settings → Organisation:** the plan, its limits and today's usage. Data over a limit is dropped (agents don't retry it) and the dashboard says so.
+- **Sign-up:** `-signup open` lets anyone create an account and organisation (with email confirmation when SMTP is set); `off` (the default) and `invite` keep it to invitations and `ulm-server user create`.
+
 ### Running in production
 
 See [docs/install.md](docs/install.md). In short:
 
 - **HTTPS:** `-tls-domains app.example.com,ingest.example.com` gets Let's Encrypt certificates automatically; add `-listen :443` (the default is :8080; port 80 answers certificate challenges and redirects, see `-http-listen`). Or use `-tls-cert`/`-tls-key` with your own certificate. Or keep the server on `127.0.0.1:8080` behind a reverse proxy.
 - **Agents:** a release build of the server hands out its own installer: `curl -sSL https://<server>/install.sh | sudo sh -s ulm_YOUR_KEY` sets up a locked-down systemd service. Docker images and a `docker-compose.yml` are included.
-- **Backups:** `-backup-dir /var/backups/ulmetry` takes a daily online backup of everything (`-backup-every`, `-backup-keep`), also on demand from the **Server** page. Restore with `ulm-server restore -in <file> -data <new folder>`. See [docs/operations.md](docs/operations.md).
-- **Server page** (server admin only): the server's own memory, ingest rates, storage per organisation, rollup progress, backups and the Go profiler (`/debug/pprof/`).
+- **Backups:** `-backup-dir /var/backups/ulmetry` takes a daily online backup of everything (`-backup-every`, `-backup-keep`), also on demand from **Admin → Server**. Restore with `ulm-server restore -in <file> -data <new folder>`. See [docs/operations.md](docs/operations.md).
+- **Admin** (super-admins only): every organisation (plan, trial, suspend, delete), plans with limits, users, and **Server**: memory, ingest rates, storage per organisation, rollup progress, backups and the Go profiler (`/debug/pprof/`).
+- **As a SaaS:** `-saas -app-domain app.example.com -ingest-domain ingest.example.com` opens sign-up, puts the dashboard and data intake on two names with automatic HTTPS, and blocks uptime checks of private addresses; plans and limits are set under **Admin → Plans**. See [docs/operations.md](docs/operations.md#accounts-and-organisations).
 
 ## Commands
 
@@ -150,7 +159,7 @@ See [docs/install.md](docs/install.md). In short:
 | `make release` | Linux amd64 + arm64: servers with the agents built in (for `install.sh`), agents, and tarballs in `dist/` |
 | `go run ./bench/loadgen ...` | Load tests behind [docs/BENCHMARKS.md](docs/BENCHMARKS.md) |
 
-Server CLI: `ulm-server serve | init | key create | key revoke | user create | backup | restore | version` (`-h` on any command lists its flags; some flags also read an env var, shown there).
+Server CLI: `ulm-server serve | init | key create | key revoke | user create [-super-admin] | backup | restore | version` (`-h` on any command lists its flags; some flags also read an env var, shown there).
 
 ## Running an agent on a real server
 

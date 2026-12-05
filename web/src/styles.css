@@ -423,3 +423,29 @@ tr.selected td { background: var(--surface-2); }
 .query-row { display: grid; grid-template-columns: 1fr 180px auto; gap: 8px; align-items: start; margin-bottom: 8px; }
 @media (max-width: 700px) { .query-row { grid-template-columns: 1fr; } }
 .confirm { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+
+/* Milestone 7: accounts, settings, admin. */
+.login-title { margin: 14px 0 4px; font-size: 16px; }
+.login .alt { margin: 14px 0 0; font-size: 13px; text-align: center; }
+.login .alt a { color: var(--accent); }
+.inline-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin: 8px 0; }
+.inline-form .input:not(.inline) { flex: 1 1 220px; width: auto; }
+.inline-form .field { flex: 1 1 260px; margin: 0; }
+.input.inline { width: auto; padding: 4px 8px; }
+.usage-row { display: grid; grid-template-columns: 130px 1fr 170px; align-items: center; gap: 12px; margin: 8px 0; font-size: 13px; }
+.usage-row .usage-label { color: var(--text-2); }
+.usage-row .track { height: 8px; background: var(--surface-2); border-radius: 4px; overflow: hidden; }
+.usage-row .fill { display: block; height: 100%; border-radius: 4px; background: var(--status-good); }
+.usage-row .fill.warning { background: var(--status-warning); }
+.usage-row .fill.critical { background: var(--status-critical); }
+.usage-row .usage-val { text-align: right; font-variant-numeric: tabular-nums; }
+.totp-setup { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; margin: 10px 0; }
+.totp-setup img { background: #fff; padding: 8px; border-radius: 6px; border: 1px solid var(--border); }
+.totp-secret { font-size: 15px; letter-spacing: 0.05em; user-select: all; }
+.search-input { max-width: 340px; }
+.btn.small-btn { padding: 1px 6px; font-size: 12px; }
+.org-switch { max-width: 220px; }
+.form-grid.narrow { max-width: 620px; }
+pre.wrap { white-space: pre-wrap; word-break: break-all; margin: 0; }
+.confirm .input.inline { max-width: 180px; }
+@media (max-width: 720px) { .usage-row { grid-template-columns: 1fr; gap: 4px; } .usage-row .usage-val { text-align: left; } }

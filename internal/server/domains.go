@@ -107,3 +107,12 @@ func deleteOrgData(dataDir string, orgID int64, m *metricstore.Manager, l *logst
 	}
 	return os.RemoveAll(filepath.Join(dataDir, "orgs", strconv.FormatInt(orgID, 10)))
 }
+
+// ingestDomainURL is the ingest address shown on the Setup page, or ""
+// when data goes to the dashboard's own address.
+func ingestDomainURL(cfg Config) string {
+	if cfg.IngestDomain != "" {
+		return "https://" + cfg.IngestDomain
+	}
+	return ""
+}

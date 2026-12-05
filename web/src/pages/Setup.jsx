@@ -1,6 +1,7 @@
 // Setup: copy-paste instructions for sending data to this server.
 import { useState } from 'preact/hooks';
 import { AgentConfig } from '../components/AgentConfig.jsx';
+import { Link } from '../router.jsx';
 
 function Code({ children }) {
   const [copied, setCopied] = useState(false);
@@ -13,16 +14,19 @@ function Code({ children }) {
   );
 }
 
-export function Setup() {
-  const origin = location.origin;
-  const host = location.hostname;
-  const otlpHTTP = location.port === '' ? origin : `${location.protocol}//${host}:4318`;
+export function Setup({ me }) {
+  // Agents and apps send to the ingest address when the server has one
+  // (-ingest-domain), else to this address.
+  const ingest = me?.ingest_url ? new URL(me.ingest_url) : location;
+  const origin = ingest.origin;
+  const host = ingest.hostname;
+  const otlpHTTP = ingest.port === '' ? origin : `${ingest.protocol}//${host}:4318`;
   const [tab, setTab] = useState('php');
   const tabs = [['php', 'PHP / CakePHP'], ['wp', 'WordPress'], ['python', 'Python'], ['logs', 'Trace IDs in logs'], ['agent', 'Server agent']];
   return (
     <>
       <div class="page-head"><h1>Setup</h1><span class="muted small">Send traces, metrics and logs to this server</span></div>
-      <p class="muted">Apps send traces with OpenTelemetry. Use an <b>ingest key</b> from <code>ulm-server key create</code> (or the one printed by <code>ulm-server init</code>) in place of <code>ulm_YOUR_KEY</code>. Errors, slow requests and 10% of the rest are kept; request rates and latency on the APM page count every request.</p>
+      <p class="muted">Apps send traces with OpenTelemetry. Use an <b>ingest key</b> from <Link href="/settings/keys">Settings → API keys</Link> in place of <code>ulm_YOUR_KEY</code>. Errors, slow requests and 10% of the rest are kept; request rates and latency on the APM page count every request.</p>
       <div class="tabs" role="tablist">
         {tabs.map(([k, l]) => <button role="tab" aria-selected={tab === k} class={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}
       </div>

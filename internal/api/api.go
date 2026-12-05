@@ -72,6 +72,7 @@ type Deps struct {
 	Mail       func(to, subject, body string) error
 	Signup     string // SignupOff, SignupInvite or SignupOpen
 	PublicURL  string // dashboard URL for links in emails ("" = from the request)
+	IngestURL  string // where agents and apps send data ("" = the dashboard's own address)
 	TrustProxy bool   // take the client IP from X-Forwarded-For (behind a reverse proxy)
 	// MinCheckSeconds is the shortest uptime check interval for everyone
 	// (30 in SaaS mode); plans may raise it.
@@ -299,12 +300,13 @@ type meResponse struct {
 		Suspended   string `json:"suspended,omitempty"` // reason
 		TrialEndsAt int64  `json:"trial_ends_at,omitempty"`
 	} `json:"org"`
-	Orgs     []orgJSON     `json:"orgs"`
-	Quota    *quota.Status `json:"quota,omitempty"`
-	Signup   string        `json:"signup"`
-	CanOrgs  bool          `json:"can_create_orgs"`
-	EmailOn  bool          `json:"email_on"`
-	Needs2FA bool          `json:"needs_2fa"` // the org requires 2FA and the user has none
+	Orgs      []orgJSON     `json:"orgs"`
+	Quota     *quota.Status `json:"quota,omitempty"`
+	Signup    string        `json:"signup"`
+	CanOrgs   bool          `json:"can_create_orgs"`
+	EmailOn   bool          `json:"email_on"`
+	Needs2FA  bool          `json:"needs_2fa"` // the org requires 2FA and the user has none
+	IngestURL string        `json:"ingest_url,omitempty"`
 }
 
 type orgJSON struct {
@@ -357,6 +359,7 @@ func (a *API) writeMe(w http.ResponseWriter, ctx context.Context, sess sqlstore.
 		}
 	}
 	resp.Signup, resp.EmailOn = a.Signup, a.Mail != nil
+	resp.IngestURL = a.IngestURL
 	resp.CanOrgs = a.Signup == SignupOpen || u.SuperAdmin
 	writeJSON(w, http.StatusOK, resp)
 }

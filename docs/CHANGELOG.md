@@ -2,6 +2,17 @@
 
 One dated line (or short block) per milestone.
 
+- 2026-12-05: **Milestone 7 (SaaS accounts) done.**
+  - **Accounts:** one login, several organisations (owner / admin / viewer in each), an organisation switcher, sign-up (`-signup off|invite|open`) with email confirmation, password reset, and invitations by email (or a link to copy when there is no SMTP).
+  - **Two-factor login:** authenticator-app codes with a QR code, 10 recovery codes, no code reuse; owners can require it for everyone.
+  - **API keys page:** create and revoke ingest and read keys, with last-used times; read keys work as `Authorization: Bearer` on the read-only API.
+  - **Plans and limits:** hosts, samples/s, log bytes and spans per day, uptime checks, check interval and trial length, enforced at ingest (about 0.2 µs per request). Over-limit data is dropped (agents don't retry it), counted per day and shown in Settings and as a warning.
+  - **Admin backend (super-admins):** organisations (change plan, extend trial, suspend, delete), plans, users (promote, reset link, turn off 2FA, delete), and the Server page. Suspended organisations stay readable, but their data, checks and alerts stop.
+  - **SaaS mode:** `-saas`, `-app-domain`, `-ingest-domain` (dashboard and data intake on separate names with automatic HTTPS), `-trust-proxy`; login, sign-up and email requests are rate-limited.
+  - **Upgrade:** migration 6 moves users to memberships; owners of the first organisation become super-admins (checked on a copy of a real milestone-6 database).
+  - **Fixes found in testing:** simultaneous new hosts could exceed the host limit; suspended orgs kept running checks and alerts.
+  - 181 tests, including an upgrade test from the old schema, the full 2FA login and the quota path at ingest.
+
 - 2026-12-05: **Milestone 6 (Hardening) done.**
   - **Rollups:** 1-minute (90 d) and 1-hour (1 y) metric rollups, with automatic chart resolution up to 400-day ranges.
   - **Backups:** online whole-server backups (scheduled, on demand, CLI) and restore.

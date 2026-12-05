@@ -104,7 +104,8 @@ func (s *Store) ListChecks(ctx context.Context, orgID int64) ([]Check, error) {
 
 // EnabledChecks returns every enabled check of every org (for the scheduler).
 func (s *Store) EnabledChecks(ctx context.Context) ([]Check, error) {
-	return s.queryChecks(ctx, `SELECT `+checkColumns+` FROM checks WHERE enabled = 1`)
+	// Suspended orgs are skipped: their checks stop running.
+	return s.queryChecks(ctx, `SELECT `+checkColumns+` FROM checks WHERE enabled = 1 AND org_id IN (SELECT id FROM orgs WHERE suspended_at = 0)`)
 }
 
 func (s *Store) queryChecks(ctx context.Context, q string, args ...any) ([]Check, error) {

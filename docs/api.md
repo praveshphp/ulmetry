@@ -11,25 +11,62 @@ The dashboard uses this API, so anything it does can be scripted.
 
 **Authentication:**
 
-- **Dashboard and API:** a session cookie from `POST /api/v1/auth/login` with `{"email", "password"}`.
-- **Agents and OTLP:** `Authorization: Bearer <ingest key>`.
+- **Dashboard:** a session cookie from `POST /api/v1/auth/login` with `{"email", "password"}` (plus a second step with 2FA).
+- **Scripts:** `Authorization: Bearer <read key>` works on every read (GET) endpoint below, for the key's organisation. Read keys can't change anything or use account endpoints. Create them under **Settings → API keys**.
+- **Agents and OTLP:** `Authorization: Bearer <ingest key>`. Ingest keys are refused by the API.
 
-The organisation always comes from the session or key, never from the request.
+The organisation always comes from the session (the one currently open) or the key, never from the request.
 
 **Roles:**
 
-- Every signed-in user can read.
-- *Owners and admins* can change settings (marked ✎).
-- The *server admin* (owner of the first organisation) manages backups and profiling (marked ★).
+- Every member can read.
+- *Owners and admins* can change settings (marked ✎). A suspended organisation is read-only (`403` with `"code": "suspended"`).
+- *Owners* manage the organisation itself (marked ◆).
+- *Super-admins* manage the whole server (marked ★).
 
-## Auth
+**Error codes** the dashboard reacts to: `unverified` (confirm the email first), `2fa_required` (the organisation requires 2FA and the user has none), `no_org` (no longer a member), `suspended`.
+
+## Auth and account
 
 | | |
 |---|---|
-| `POST /api/v1/auth/login` | `{email, password}` → session cookie |
+| `GET /api/v1/auth/config` | `{signup, email}`: what the login page offers, no auth |
+| `POST /api/v1/auth/login` | `{email, password}` → session cookie and the `me` object, or `{two_factor: true, ticket}` |
+| `POST /api/v1/auth/2fa` | `{ticket, code}`: code from the app, or a recovery code → session cookie. 5 tries per ticket, valid 5 minutes |
 | `POST /api/v1/auth/logout` | ends the session |
-| `GET /api/v1/auth/me` | user (`role`, `admin`) and organisation |
+| `GET /api/v1/auth/me` | user (`role` in the open org, `super_admin`, `two_factor`), open `org`, all `orgs`, `quota`, `needs_2fa` |
+| `POST /api/v1/auth/switch` | `{org_id}`: open another organisation the user belongs to |
+| `POST /api/v1/auth/signup` | `{email, password, org_name}` (sign-up `open` only) → `{verify: true}` when an email was sent, else logged in |
+| `POST /api/v1/auth/verify` | `{token}` from the emailed link |
+| `POST /api/v1/auth/resend-verification`, `POST /api/v1/auth/forgot` | `{email}`; always `204` |
+| `POST /api/v1/auth/reset` | `{token, password}`; ends every session of the user |
+| `POST /api/v1/account/password` | `{current, new}` |
+| `GET /api/v1/account/2fa` | `{enabled, recovery_codes_left}` |
+| `POST /api/v1/account/2fa/setup` | `{password}` → `{secret, otpauth_url, qr}` (not active yet) |
+| `POST /api/v1/account/2fa/enable` | `{code}` → `{recovery_codes}` (shown once) |
+| `POST /api/v1/account/2fa/disable` | `{password, code}` |
+| `POST /api/v1/account/2fa/recovery-codes` | `{password}` → a new set |
 | `GET /api/v1/health` | liveness, no auth |
+
+Rate limits: about 10 password attempts per account and 30 per IP address, then one per minute (`429`).
+
+## Organisation, members and keys
+
+| | |
+|---|---|
+| `POST /api/v1/orgs` | `{name}`: create an organisation you own and open it (sign-up `open`, or super-admins) |
+| `GET /api/v1/org` | the open organisation: plan limits, `quota` (today's usage, `over`, `blocked`), last 30 days of `usage` |
+| `PUT /api/v1/org` ◆ | `{name?, require_2fa?}` (requiring 2FA needs it on your own account) |
+| `GET /api/v1/members` | members, and pending invitations for owners and admins |
+| `PUT /api/v1/members/{user_id}` ✎ | `{role}`; only owners change owners or make owners; the last owner can't step down |
+| `DELETE /api/v1/members/{user_id}` | remove a member (✎), or leave (yourself) |
+| `POST /api/v1/invites` ✎ | `{email, role}` → `{invite, emailed}`; without email the invite carries the `link` |
+| `DELETE /api/v1/invites/{id}` ✎ | withdraw |
+| `GET /api/v1/invites/accept/{token}` | invitation details, no auth |
+| `POST /api/v1/invites/accept/{token}` | `{password}`: the existing account's password, or a new one to create the account |
+| `GET /api/v1/keys` ✎ | active keys (names, prefixes, last used; never the keys) |
+| `POST /api/v1/keys` ✎ | `{name, kind: ingest\|read}` → includes `key`, shown once |
+| `DELETE /api/v1/keys/{id}` ✎ | revoke (immediately) |
 
 ## Hosts and metrics
 
@@ -93,10 +130,18 @@ The organisation always comes from the session or key, never from the request.
 | `GET /api/v1/agent-config[?host_id=]` | `{config: {org_yaml, host_yaml, version}, allowed_keys}` |
 | `PUT /api/v1/agent-config[?host_id=]` ✎ | `{yaml}`, validated; empty removes it |
 
-## Server (★ server admin)
+## Super-admin (★)
 
 | | |
 |---|---|
+| `GET /api/v1/super/orgs?q=&limit=` | every organisation with plan, trial, members, hosts, owner and today's usage |
+| `PUT /api/v1/super/orgs/{id}` | `{plan_id?, trial_ends_at?, extend_trial_days?, suspend?, reason?}` (`plan_id` 0 = default plan) |
+| `DELETE /api/v1/super/orgs/{id}` | `{confirm: "<slug>"}`: deletes the organisation and its data |
+| `GET/POST /api/v1/super/plans`, `PUT/DELETE /api/v1/super/plans/{id}` | plans: `{name, max_hosts, samples_per_sec, log_bytes_per_day, spans_per_day, max_checks, min_check_seconds, trial_days, default}` (0 = unlimited); a plan in use can't be deleted |
+| `GET /api/v1/super/users?q=&limit=` | users |
+| `PUT /api/v1/super/users/{id}` | `{super_admin?, verified?, disable_2fa?}` |
+| `POST /api/v1/super/users/{id}/reset-link` | a one-hour password reset link |
+| `DELETE /api/v1/super/users/{id}` | delete a login (not the only owner of an organisation with other members) |
 | `GET /api/v1/admin/server` | version, memory, ingest rates, storage per org, rollup progress, backup status |
 | `GET /api/v1/admin/backups` | backup status and files |
 | `POST /api/v1/admin/backups` | start a backup (202; poll the status) |
@@ -107,7 +152,7 @@ The organisation always comes from the session or key, never from the request.
 
 | | |
 |---|---|
-| `POST /ingest/v1/metrics`, `POST /ingest/v1/logs` | agent batches: Protobuf, zstd, HTTP/2 |
+| `POST /ingest/v1/metrics`, `POST /ingest/v1/logs` | agent batches: Protobuf, zstd, HTTP/2. Over a plan limit: `429` with `Ulm-Drop: 1` (drop, don't retry); suspended or trial over: `403` |
 | `GET /ingest/v1/config?host_id=` | the host's remote agent config |
 | `POST /v1/traces`, gRPC `TraceService/Export` | OTLP traces (also on ports 4318 / 4317) |
 | `GET /install.sh`, `GET /download/ulm-agent-linux-{amd64,arm64}` | agent installer (release builds), no auth |

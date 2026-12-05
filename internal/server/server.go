@@ -169,7 +169,7 @@ func Run(ctx context.Context, cfg Config) error {
 	api.New(api.Deps{
 		Store: store, Sessions: auth.NewSessionCache(store, time.Minute), Keys: keys, Hosts: registry, Query: engine, Logs: logs,
 		Uptime: checks, Prober: prober, Alerts: alerts, Traces: traceStore, Backups: backups, Metrics: metrics, AgentConf: agentConf, Stats: stats, DataDir: cfg.DataDir, Started: time.Now(), Notify: dispatcher, Secrets: box, EmailOn: cfg.SMTP.Enabled(),
-		Quota: quotas, Mail: mail, Signup: cfg.Signup, PublicURL: cfg.PublicURL, TrustProxy: cfg.TrustProxy, MinCheckSeconds: minCheck,
+		Quota: quotas, Mail: mail, Signup: cfg.Signup, PublicURL: cfg.PublicURL, IngestURL: ingestDomainURL(cfg), TrustProxy: cfg.TrustProxy, MinCheckSeconds: minCheck,
 		DeleteOrgData: func(orgID int64) error {
 			return deleteOrgData(cfg.DataDir, orgID, metrics, logs, traceStore)
 		},

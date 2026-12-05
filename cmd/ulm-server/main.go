@@ -163,7 +163,7 @@ func cmdServe(args []string) error {
 		PublicURL: *publicURL, SMTP: smtpCfg, BlockPrivateTargets: *blockPrivate, Log: log,
 		TraceRetention: *traceRetention, TraceSampleRate: *sampleRate, OTLPGRPCListen: *otlpGRPC, OTLPHTTPListen: *otlpHTTP,
 		BackupDir: *backupDir, BackupEvery: *backupEvery, BackupKeep: *backupKeep,
-		TLS: server.TLSOptions{Domains: splitList(*tlsDomains), Email: *tlsEmail, CertFile: *tlsCert, KeyFile: *tlsKey, HTTPListen: *httpListen},
+		TLS:    server.TLSOptions{Domains: splitList(*tlsDomains), Email: *tlsEmail, CertFile: *tlsCert, KeyFile: *tlsKey, HTTPListen: *httpListen},
 		Signup: *signup, SaaS: *saas, AppDomain: *appDomain, IngestDomain: *ingestDomain, TrustProxy: *trustProxy,
 	})
 }

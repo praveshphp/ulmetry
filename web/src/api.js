@@ -21,10 +21,18 @@ async function request(method, path, body) {
     opts.body = JSON.stringify(body);
   }
   const res = await fetch(path, opts);
-  if (res.status === 401) throw new UnauthorizedError('not logged in');
+  // A 401 from a login step carries a message (wrong password, wrong
+  // code); elsewhere it means the session ended.
+  if (res.status === 401 && !/^\/api\/v1\/auth\/(login|2fa)$/.test(path)) throw new UnauthorizedError('not logged in');
   if (res.status === 204) return null;
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok) {
+    // code is a machine-readable reason (e.g. "2fa_required", "unverified").
+    const err = new Error(data.error || `HTTP ${res.status}`);
+    err.status = res.status;
+    err.code = data.code;
+    throw err;
+  }
   return data;
 }
 
@@ -32,6 +40,49 @@ export const api = {
   me: () => request('GET', '/api/v1/auth/me'),
   login: (email, password) => request('POST', '/api/v1/auth/login', { email, password }),
   logout: () => request('POST', '/api/v1/auth/logout'),
+  authConfig: () => request('GET', '/api/v1/auth/config'),
+  loginSecondStep: (ticket, code) => request('POST', '/api/v1/auth/2fa', { ticket, code }),
+  signup: (email, password, org_name) => request('POST', '/api/v1/auth/signup', { email, password, org_name }),
+  verifyEmail: (token) => request('POST', '/api/v1/auth/verify', { token }),
+  resendVerification: (email) => request('POST', '/api/v1/auth/resend-verification', { email }),
+  forgotPassword: (email) => request('POST', '/api/v1/auth/forgot', { email }),
+  resetPassword: (token, password) => request('POST', '/api/v1/auth/reset', { token, password }),
+  switchOrg: (org_id) => request('POST', '/api/v1/auth/switch', { org_id }),
+  createOrg: (name) => request('POST', '/api/v1/orgs', { name }),
+
+  // Account (own password and two-factor login).
+  changePassword: (current, next) => request('POST', '/api/v1/account/password', { current, new: next }),
+  twoFactor: () => request('GET', '/api/v1/account/2fa'),
+  setup2FA: (password) => request('POST', '/api/v1/account/2fa/setup', { password }),
+  enable2FA: (code) => request('POST', '/api/v1/account/2fa/enable', { code }),
+  disable2FA: (password, code) => request('POST', '/api/v1/account/2fa/disable', { password, code }),
+  newRecoveryCodes: (password) => request('POST', '/api/v1/account/2fa/recovery-codes', { password }),
+
+  // Organisation settings, members, invites, API keys.
+  org: () => request('GET', '/api/v1/org'),
+  updateOrg: (o) => request('PUT', '/api/v1/org', o),
+  members: () => request('GET', '/api/v1/members'),
+  setMemberRole: (id, role) => request('PUT', `/api/v1/members/${id}`, { role }),
+  removeMember: (id) => request('DELETE', `/api/v1/members/${id}`),
+  invite: (email, role) => request('POST', '/api/v1/invites', { email, role }),
+  deleteInvite: (id) => request('DELETE', `/api/v1/invites/${id}`),
+  showInvite: (token) => request('GET', `/api/v1/invites/accept/${encodeURIComponent(token)}`),
+  acceptInvite: (token, password) => request('POST', `/api/v1/invites/accept/${encodeURIComponent(token)}`, { password }),
+  keys: () => request('GET', '/api/v1/keys'),
+  createKey: (name, kind) => request('POST', '/api/v1/keys', { name, kind }),
+  revokeKey: (id) => request('DELETE', `/api/v1/keys/${id}`),
+
+  // Super-admin backend.
+  superOrgs: (q = '') => request('GET', `/api/v1/super/orgs?q=${encodeURIComponent(q)}`),
+  superUpdateOrg: (id, u) => request('PUT', `/api/v1/super/orgs/${id}`, u),
+  superDeleteOrg: (id, confirm) => request('DELETE', `/api/v1/super/orgs/${id}`, { confirm }),
+  superPlans: () => request('GET', '/api/v1/super/plans'),
+  superSavePlan: (p) => (p.id ? request('PUT', `/api/v1/super/plans/${p.id}`, p) : request('POST', '/api/v1/super/plans', p)),
+  superDeletePlan: (id) => request('DELETE', `/api/v1/super/plans/${id}`),
+  superUsers: (q = '') => request('GET', `/api/v1/super/users?q=${encodeURIComponent(q)}`),
+  superUpdateUser: (id, u) => request('PUT', `/api/v1/super/users/${id}`, u),
+  superDeleteUser: (id) => request('DELETE', `/api/v1/super/users/${id}`),
+  superResetLink: (id) => request('POST', `/api/v1/super/users/${id}/reset-link`),
   hosts: () => request('GET', '/api/v1/hosts'),
   host: (id) => request('GET', `/api/v1/hosts/${encodeURIComponent(id)}`),
 

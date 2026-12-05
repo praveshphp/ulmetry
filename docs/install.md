@@ -21,7 +21,7 @@ sudo install -d -o ulmetry -g ulmetry -m 0750 /var/lib/ulmetry /var/backups/ulme
 sudo -u ulmetry /usr/local/bin/ulm-server init -data /var/lib/ulmetry -email you@example.com
 ```
 
-`init` creates your organisation, your login (the password is printed once, or pass `-password`) and an ingest key. Then:
+`init` creates your organisation, your login (the password is printed once, or pass `-password`) and an ingest key. That login is the **super-admin**: it manages the whole server under **Admin**. Then:
 
 ```bash
 sudo install -d -m 0750 /etc/ulmetry
@@ -51,7 +51,18 @@ The server gets Let's Encrypt certificates on first use, renews them, listens on
 - not buffer `/api/v1/logs/tail` (Server-Sent Events);
 - set `X-Forwarded-Proto: https`.
 
-Also set `ULM_PUBLIC_URL` and `-secure-cookies`.
+Also set `ULM_PUBLIC_URL`, `-secure-cookies` and `ULM_TRUST_PROXY=1` (login rate limits then use the client address from `X-Forwarded-For`).
+
+**Option C, as a SaaS** with separate names for the dashboard and for data:
+
+```bash
+ULM_SAAS=1
+ULM_APP_DOMAIN=app.example.com        # dashboard, sign-up, API
+ULM_INGEST_DOMAIN=ingest.example.com  # agents, OpenTelemetry, install.sh
+ULM_TLS_EMAIL=you@example.com
+```
+
+Both names get certificates automatically (unless `ULM_TLS_DOMAINS` or a certificate file is set), `ULM_PUBLIC_URL` defaults to the app name, and the installer and Setup page use the ingest name. SaaS mode also opens sign-up and refuses uptime checks of private addresses. Set SMTP (below) so new users get confirmation, reset and invitation emails.
 
 ### 4. Other settings
 
@@ -60,7 +71,10 @@ Also set `ULM_PUBLIC_URL` and `-secure-cookies`.
 | Data folder | `-data` / `ULM_DATA` | `./data` (`/var/lib/ulmetry` in the unit) |
 | Retention | `-retention`, `-retention-1m`, `-retention-1h`, `-log-retention`, `-trace-retention` | 15 d, 90 d, 1 y, 7 d, 3 d |
 | Backups | `-backup-dir` / `ULM_BACKUP_DIR`, `-backup-every`, `-backup-keep` | off, 24 h, 7 |
-| Email alerts | `ULM_SMTP_HOST`, `ULM_SMTP_PORT`, `ULM_SMTP_USER`, `ULM_SMTP_PASS`, `ULM_SMTP_FROM` | off |
+| Email (alerts, account emails) | `ULM_SMTP_HOST`, `ULM_SMTP_PORT`, `ULM_SMTP_USER`, `ULM_SMTP_PASS`, `ULM_SMTP_FROM` | off |
+| Sign-up | `-signup off\|invite\|open` / `ULM_SIGNUP` | `off` (`open` with `-saas`) |
+| SaaS mode, domains | `-saas`, `-app-domain`, `-ingest-domain` (`ULM_SAAS`, `ULM_APP_DOMAIN`, `ULM_INGEST_DOMAIN`) | off |
+| Behind a proxy | `-trust-proxy` / `ULM_TRUST_PROXY=1` | off |
 | Secret key | `ULM_SECRET_KEY` or `<data>/secret.key` | created on first start |
 | OTLP ports | `-otlp-grpc`, `-otlp-http` | `:4317`, `:4318` (also served on the main port) |
 
@@ -79,7 +93,7 @@ The server image is distroless and runs as non-root, with the data in the `ulmet
 
 ### One-line install (systemd)
 
-On each Linux host, with an ingest key (`ulm-server key create -data /var/lib/ulmetry -org 1 -name web`):
+On each Linux host, with an ingest key from **Settings → API keys** (or `ulm-server key create -data /var/lib/ulmetry -org 1 -name web`):
 
 ```bash
 curl -sSL https://app.example.com/install.sh | sudo sh -s ulm_YOUR_KEY

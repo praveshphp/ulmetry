@@ -1,5 +1,5 @@
 // Server: the monitoring server's own health, storage per org, backups
-// and profiling. Only the server admin sees this page.
+// and profiling. Only super-admins see it (Admin → Server).
 import { useEffect, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { Badge } from '../components/Form.jsx';
@@ -7,7 +7,7 @@ import { fmtBytes, fmtDateTime, fmtDuration, fmtNumber } from '../format.js';
 
 const perSec = (v) => (v == null ? '–' : v >= 100 ? Math.round(v).toLocaleString() : fmtNumber(v, 1));
 
-export function Server({ onUnauthorized }) {
+export function Server({ onUnauthorized, embedded }) {
   const [info, setInfo] = useState(null);
   const [bk, setBk] = useState(null);
   const [error, setError] = useState(null);
@@ -41,7 +41,7 @@ export function Server({ onUnauthorized }) {
   const total = (o) => Object.values(o.bytes).reduce((a, b) => a + b, 0);
   return (
     <>
-      <div class="page-head"><h1>Server</h1><span class="muted small">This monitoring server’s own health</span></div>
+      {!embedded && <div class="page-head"><h1>Server</h1><span class="muted small">This monitoring server’s own health</span></div>}
       {error && <div class="callout critical">{error}</div>}
       <div class="facts">
         <span>Version <b>{info.version}</b></span>

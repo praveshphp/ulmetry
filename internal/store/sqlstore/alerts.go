@@ -202,7 +202,8 @@ func (s *Store) ListRules(ctx context.Context, orgID int64) ([]Rule, error) {
 
 // EnabledRules returns the enabled rules of every org (for the engine).
 func (s *Store) EnabledRules(ctx context.Context) ([]Rule, error) {
-	return s.queryRules(ctx, `SELECT `+ruleColumns+` FROM alert_rules WHERE enabled = 1`)
+	// Suspended orgs are skipped: no evaluation, no notifications.
+	return s.queryRules(ctx, `SELECT `+ruleColumns+` FROM alert_rules WHERE enabled = 1 AND org_id IN (SELECT id FROM orgs WHERE suspended_at = 0)`)
 }
 
 func (s *Store) queryRules(ctx context.Context, q string, args ...any) ([]Rule, error) {

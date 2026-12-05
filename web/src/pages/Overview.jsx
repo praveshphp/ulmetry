@@ -105,8 +105,7 @@ function NoHosts() {
   return (
     <div class="card empty help">
       <p><b>No hosts are reporting yet.</b></p>
-      <p class="muted">Start an agent with your ingest key (from <code>ulm-server init</code> or <code>ulm-server key create</code>):</p>
-      <p><code>ULM_SERVER=http://&lt;server&gt;:8080 ULM_API_KEY=ulm_… ulm-agent</code></p>
+      <p class="muted">Create an ingest key under <Link href="/settings/keys">Settings → API keys</Link>, then follow <Link href="/setup">Setup</Link> to install the agent (one line on Linux) or send traces with OpenTelemetry.</p>
       <p class="muted">For local development: <code>make run-agent</code></p>
     </div>
   );
