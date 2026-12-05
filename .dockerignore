@@ -1,0 +1,10 @@
+.git
+/bin/
+/dist/
+/data/
+/data-*/
+/web/node_modules/
+/web/dist/
+/internal/agentdist/bin/
+/docs/m.md
+*.exe

@@ -18,6 +18,7 @@ import (
 
 	"google.golang.org/grpc"
 
+	"github.com/praveshphp/ulmetry/internal/agentdist"
 	"github.com/praveshphp/ulmetry/internal/alert"
 	"github.com/praveshphp/ulmetry/internal/api"
 	"github.com/praveshphp/ulmetry/internal/auth"
@@ -143,6 +144,7 @@ func Run(ctx context.Context, cfg Config) error {
 		Uptime: checks, Prober: prober, Alerts: alerts, Traces: traceStore, Backups: backups, Metrics: metrics, Stats: stats, DataDir: cfg.DataDir, Started: time.Now(), Notify: dispatcher, Secrets: box, EmailOn: cfg.SMTP.Enabled(),
 		Log: log, SecureCookies: cfg.SecureCookies,
 	}).Register(mux)
+	agentdist.New(cfg.PublicURL, version.Version).Register(mux) // /install.sh and agent downloads
 	mux.Handle("/", web.Handler())
 
 	srv := &http.Server{

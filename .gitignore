@@ -63,3 +63,4 @@ Thumbs.db
 .DS_Store
 # Personal notes (never commit)
 /docs/m.md
+/internal/agentdist/bin/

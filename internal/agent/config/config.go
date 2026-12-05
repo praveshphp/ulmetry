@@ -82,7 +82,8 @@ func Defaults() Config {
 }
 
 // Load reads the YAML file at path (if it exists) on top of the defaults,
-// then applies env overrides: ULM_SERVER, ULM_API_KEY, ULM_HOSTNAME.
+// then applies env overrides: ULM_SERVER, ULM_API_KEY, ULM_HOSTNAME,
+// ULM_STATE_DIR, ULM_PROC_ROOT, ULM_SYS_ROOT.
 // A missing file is fine when the env vars supply the required fields.
 func Load(path string) (Config, error) {
 	cfg := Defaults()
@@ -110,6 +111,13 @@ func Load(path string) (Config, error) {
 	}
 	if v := os.Getenv("ULM_STATE_DIR"); v != "" {
 		cfg.StateDir = v
+	}
+	// In a container, the host's /proc and /sys are mounted elsewhere.
+	if v := os.Getenv("ULM_PROC_ROOT"); v != "" {
+		cfg.ProcRoot = v
+	}
+	if v := os.Getenv("ULM_SYS_ROOT"); v != "" {
+		cfg.SysRoot = v
 	}
 	return cfg, cfg.validate()
 }

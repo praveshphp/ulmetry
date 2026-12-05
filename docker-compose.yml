@@ -1,0 +1,48 @@
+# Ulmetry with Docker Compose: the server, plus an agent for this host.
+#
+#   docker compose up -d server
+#   docker compose run --rm server init -data /data -email you@example.com   # prints an ingest key
+#   ULM_API_KEY=ulm_... docker compose up -d agent
+#
+# Dashboard: http://localhost:8080. Data lives in the "ulmetry-data" volume.
+
+services:
+  server:
+    build: .
+    image: ulmetry/server
+    restart: unless-stopped
+    ports:
+      - "8080:8080"   # dashboard + agent ingest
+      - "4317:4317"   # OTLP gRPC
+      - "4318:4318"   # OTLP HTTP
+    volumes:
+      - ulmetry-data:/data
+    environment:
+      ULM_PUBLIC_URL: ${ULM_PUBLIC_URL:-}
+      ULM_BACKUP_DIR: /data/backups
+
+  agent:
+    build:
+      context: .
+      target: agent
+    image: ulmetry/agent
+    restart: unless-stopped
+    # Host networking and PID namespace: the agent sees the host's network
+    # interfaces and processes, as when installed directly.
+    network_mode: host
+    pid: host
+    environment:
+      ULM_SERVER: http://127.0.0.1:8080
+      ULM_API_KEY: ${ULM_API_KEY:?set ULM_API_KEY to an ingest key}
+      ULM_HOSTNAME: ${ULM_HOSTNAME:-}
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/log:/var/log:ro
+      - ulmetry-agent:/state
+      # Optional settings (log files, checks): - ./agent.yaml:/etc/ulmetry/agent.yaml:ro
+
+volumes:
+  ulmetry-data:
+  ulmetry-agent:

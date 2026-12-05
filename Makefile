@@ -81,13 +81,22 @@ proto:
 	  --go-vtproto_out=. --go-vtproto_opt=module=$(MODULE),features=marshal+unmarshal+size \
 	  proto/ulmetry/otlp/otlp.proto
 
-## release: static Linux binaries for amd64 + arm64 in dist/
+## release: static Linux binaries (server with embedded agents) + tarballs for amd64 and arm64 in dist/
 release: web
-	@mkdir -p dist
+	@rm -rf dist internal/agentdist/bin && mkdir -p dist internal/agentdist/bin
+	@# Agents first: the server embeds them (build tag agentdist) for install.sh.
 	for arch in amd64 arm64; do \
-	  CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -ldflags "$(LDFLAGS)" -o dist/ulm-server-linux-$$arch ./cmd/ulm-server || exit 1; \
-	  CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -ldflags "$(LDFLAGS)" -o dist/ulm-agent-linux-$$arch ./cmd/ulm-agent || exit 1; \
+	  CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -ldflags "$(LDFLAGS)" -o internal/agentdist/bin/ulm-agent-linux-$$arch ./cmd/ulm-agent || exit 1; \
 	done
+	for arch in amd64 arm64; do \
+	  CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -tags agentdist -ldflags "$(LDFLAGS)" -o dist/ulm-server-linux-$$arch ./cmd/ulm-server || exit 1; \
+	  cp internal/agentdist/bin/ulm-agent-linux-$$arch dist/; \
+	  pkg=ulmetry-$(VERSION)-linux-$$arch; mkdir -p dist/$$pkg; \
+	  cp dist/ulm-server-linux-$$arch dist/$$pkg/ulm-server; cp dist/ulm-agent-linux-$$arch dist/$$pkg/ulm-agent; \
+	  cp deploy/systemd/ulm-server.service README.md dist/$$pkg/; \
+	  tar -C dist -czf dist/$$pkg.tar.gz $$pkg && rm -rf dist/$$pkg || exit 1; \
+	done
+	@rm -rf internal/agentdist/bin
 	@ls -lh dist
 
 tidy:
