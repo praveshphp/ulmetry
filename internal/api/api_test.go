@@ -25,13 +25,14 @@ import (
 )
 
 type testEnv struct {
-	srv   *httptest.Server
-	store *sqlstore.Store
-	reg   *hosts.Registry
-	logs  *logstore.Manager
-	up    *uptime.Service
-	orgA  int64
-	orgB  int64
+	srv     *httptest.Server
+	store   *sqlstore.Store
+	reg     *hosts.Registry
+	logs    *logstore.Manager
+	up      *uptime.Service
+	metrics *metricstore.Manager
+	orgA    int64
+	orgB    int64
 }
 
 func newTestEnv(t *testing.T) *testEnv {
@@ -68,7 +69,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	api.Register(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return &testEnv{srv: srv, store: store, reg: reg, logs: lm, up: up, orgA: a.ID, orgB: b.ID}
+	return &testEnv{srv: srv, store: store, reg: reg, logs: lm, up: up, metrics: m, orgA: a.ID, orgB: b.ID}
 }
 
 // send makes a JSON request and decodes the response into out (if set).

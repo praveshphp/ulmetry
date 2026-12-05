@@ -66,6 +66,12 @@ func (s *Store) migrate(ctx context.Context) error {
 	}
 	for i := current; i < len(migrations); i++ {
 		version := i + 1
+		if fn, ok := goMigrations[version]; ok {
+			if err := s.runGoMigration(ctx, version, fn); err != nil {
+				return fmt.Errorf("migration %d: %w", version, err)
+			}
+			continue
+		}
 		err := s.inTx(ctx, func(tx *sql.Tx) error {
 			if _, err := tx.ExecContext(ctx, migrations[i]); err != nil {
 				return err
@@ -102,4 +108,80 @@ func nullTime(v sql.NullInt64) time.Time {
 		return time.Time{}
 	}
 	return time.Unix(v.Int64, 0)
+}
+
+// goMigrations are migrations that can't run as plain SQL in a transaction
+// (their slot in `migrations` holds a placeholder comment).
+var goMigrations = map[int]func(ctx context.Context, tx *sql.Tx) error{
+	3: rebuildAlertRules,
+}
+
+// runGoMigration runs fn with foreign-key enforcement switched off, as
+// SQLite's documented table-rebuild procedure requires. PRAGMA
+// foreign_keys can't change inside a transaction and applies per
+// connection, so this uses one dedicated connection.
+func (s *Store) runGoMigration(ctx context.Context, version int, fn func(context.Context, *sql.Tx) error) error {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
+		return err
+	}
+	// Re-enable on the way out: the connection goes back to the pool.
+	defer conn.ExecContext(context.Background(), `PRAGMA foreign_keys = ON`)
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := fn(ctx, tx); err != nil {
+		return err
+	}
+	// The rebuild must leave every reference valid.
+	rows, err := tx.QueryContext(ctx, `PRAGMA foreign_key_check`)
+	if err != nil {
+		return err
+	}
+	bad := rows.Next()
+	rows.Close()
+	if bad {
+		return fmt.Errorf("foreign key check failed after rebuild")
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, version, time.Now().Unix()); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// rebuildAlertRules (migration 3) recreates alert_rules without the CHECK
+// constraint on kind: rule kinds are validated in Go, so new kinds (apm,
+// container, …) need no table rebuild again.
+func rebuildAlertRules(ctx context.Context, tx *sql.Tx) error {
+	stmts := []string{
+		`CREATE TABLE alert_rules_new (
+			id             INTEGER PRIMARY KEY,
+			org_id         INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+			name           TEXT    NOT NULL,
+			kind           TEXT    NOT NULL,
+			config         TEXT    NOT NULL DEFAULT '{}',
+			for_seconds    INTEGER NOT NULL DEFAULT 0,
+			repeat_seconds INTEGER NOT NULL DEFAULT 0,
+			severity       TEXT    NOT NULL DEFAULT 'critical' CHECK (severity IN ('warning', 'critical')),
+			enabled        INTEGER NOT NULL DEFAULT 1,
+			created_at     INTEGER NOT NULL
+		)`,
+		`INSERT INTO alert_rules_new (id, org_id, name, kind, config, for_seconds, repeat_seconds, severity, enabled, created_at)
+			SELECT id, org_id, name, kind, config, for_seconds, repeat_seconds, severity, enabled, created_at FROM alert_rules`,
+		`DROP TABLE alert_rules`,
+		`ALTER TABLE alert_rules_new RENAME TO alert_rules`,
+		`CREATE INDEX alert_rules_org ON alert_rules(org_id)`,
+	}
+	for _, q := range stmts {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return err
+		}
+	}
+	return nil
 }

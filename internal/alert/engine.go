@@ -125,6 +125,10 @@ func (e *Engine) observe(ctx context.Context, r sqlstore.Rule, checks []uptime.S
 		return e.observeUptime(r, checks)
 	case "tls":
 		return e.observeTLS(r, checks, now)
+	case "apm":
+		return e.observeAPM(ctx, r, now)
+	case "container":
+		return e.observeContainer(ctx, r, now)
 	}
 	return nil, nil
 }

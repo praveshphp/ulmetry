@@ -189,4 +189,7 @@ CREATE TABLE notifications (
 );
 CREATE INDEX notifications_org ON notifications(org_id, id);
 `,
+	// 3: milestone 4 — rebuild alert_rules without the CHECK on kind.
+	// Runs as Go code: see goMigrations in store.go.
+	`-- go migration 3`,
 }

@@ -105,6 +105,10 @@ func ValidateRule(r sqlstore.Rule) error {
 		if err := json.Unmarshal([]byte(r.Config), &c); err != nil || c.Days < 1 || c.Days > 365 {
 			return invalid("days must be 1–365")
 		}
+	case "apm":
+		return validateAPM(r.Config)
+	case "container":
+		return validateContainer(r.Config)
 	default:
 		return invalid("unknown rule kind %q", r.Kind)
 	}
@@ -330,6 +334,214 @@ func (e *Engine) observeTLS(r sqlstore.Rule, states []uptime.State, now time.Tim
 			firing:   days < float64(c.Days),
 			summary:  fmt.Sprintf("TLS certificate of %s expires in %.0f days (%s)", s.Target, math.Floor(days), s.TLSExpiry.UTC().Format("2006-01-02")),
 		})
+	}
+	return out, nil
+}
+
+// APMRuleConfig: request metrics (from access logs now, traces in M5) per
+// service — or per endpoint when Route is set.
+type APMRuleConfig struct {
+	Service       string  `json:"service,omitempty"`
+	Route         string  `json:"route,omitempty"`
+	Method        string  `json:"method,omitempty"`
+	Metric        string  `json:"metric"` // error_rate (% of 5xx), p50, p95, p99 (ms), rps
+	Op            string  `json:"op"`
+	Threshold     float64 `json:"threshold"`
+	MinRPS        float64 `json:"min_rps,omitempty"`        // ignore groups quieter than this (default 0.05)
+	WindowMinutes int     `json:"window_minutes,omitempty"` // default 5
+}
+
+// ContainerRuleConfig: restarts within a window, unhealthy, or not running.
+type ContainerRuleConfig struct {
+	Metric        string  `json:"metric"` // restarts, unhealthy, not_running
+	Threshold     float64 `json:"threshold,omitempty"`
+	WindowMinutes int     `json:"window_minutes,omitempty"` // restarts: default 10
+	Container     string  `json:"container,omitempty"`      // name filter (exact)
+	HostID        int64   `json:"host_id,omitempty"`
+}
+
+func validateAPM(cfg string) error {
+	var c APMRuleConfig
+	if err := json.Unmarshal([]byte(cfg), &c); err != nil {
+		return invalid("bad config: %v", err)
+	}
+	if !slices.Contains([]string{"error_rate", "p50", "p95", "p99", "rps"}, c.Metric) {
+		return invalid("metric must be error_rate, p50, p95, p99 or rps")
+	}
+	if !slices.Contains([]string{">", ">=", "<", "<="}, c.Op) {
+		return invalid("op must be >, >=, < or <=")
+	}
+	if c.WindowMinutes < 0 || c.WindowMinutes > 60 || c.MinRPS < 0 {
+		return invalid("window must be 1–60 minutes and min_rps ≥ 0")
+	}
+	return nil
+}
+
+func validateContainer(cfg string) error {
+	var c ContainerRuleConfig
+	if err := json.Unmarshal([]byte(cfg), &c); err != nil {
+		return invalid("bad config: %v", err)
+	}
+	if !slices.Contains([]string{"restarts", "unhealthy", "not_running"}, c.Metric) {
+		return invalid("metric must be restarts, unhealthy or not_running")
+	}
+	if c.WindowMinutes < 0 || c.WindowMinutes > 1440 {
+		return invalid("window must be at most 1440 minutes")
+	}
+	return nil
+}
+
+// matchers builds a PromQL label selector body from label → value pairs
+// (values quoted safely), skipping empty values.
+func matchers(kv ...string) string {
+	var m []string
+	for i := 0; i+1 < len(kv); i += 2 {
+		if kv[i+1] != "" {
+			m = append(m, kv[i]+"="+strconv.Quote(kv[i+1]))
+		}
+	}
+	return strings.Join(m, ",")
+}
+
+// apmQuery builds the instant query for an APM rule. Groups (by service,
+// or by service+method+route when a route is given) with less traffic
+// than min_rps are dropped by the "and" filter, so a quiet endpoint with
+// one failed request can't fire an error-rate alert.
+func apmQuery(c APMRuleConfig) string {
+	w := strconv.Itoa(max(c.WindowMinutes, 1)) + "m"
+	if c.WindowMinutes == 0 {
+		w = "5m"
+	}
+	sel := matchers("service", c.Service, "route", c.Route, "method", c.Method)
+	by := "service"
+	if c.Route != "" {
+		by = "service, method, route"
+	}
+	sel5 := sel
+	if sel5 != "" {
+		sel5 += ","
+	}
+	sel5 += `status_class="5xx"`
+	total := fmt.Sprintf("sum by (%s) (rate(http_server_requests_total{%s}[%s]))", by, sel, w)
+	var expr string
+	switch c.Metric {
+	case "rps":
+		expr = total
+	case "error_rate":
+		// "or … * 0" makes groups without any 5xx report 0% instead of
+		// vanishing (so a resolved alert says 0%, not "no data").
+		errs := fmt.Sprintf("sum by (%s) (rate(http_server_requests_total{%s}[%s]))", by, sel5, w)
+		expr = fmt.Sprintf("100 * (%s or on (%s) (%s * 0)) / %s", errs, by, total, total)
+	default: // p50, p95, p99 in milliseconds
+		q := map[string]string{"p50": "0.5", "p95": "0.95", "p99": "0.99"}[c.Metric]
+		expr = fmt.Sprintf("1000 * histogram_quantile(%s, sum by (%s, le) (rate(http_server_request_duration_seconds_bucket{%s}[%s])))", q, by, sel, w)
+	}
+	minRPS := c.MinRPS
+	if minRPS == 0 {
+		minRPS = 0.05
+	}
+	return fmt.Sprintf("(%s) and on (%s) (%s >= %s)", expr, by, total, strconv.FormatFloat(minRPS, 'f', -1, 64))
+}
+
+func (e *Engine) observeAPM(ctx context.Context, r sqlstore.Rule, now time.Time) ([]observation, error) {
+	var c APMRuleConfig
+	if err := json.Unmarshal([]byte(r.Config), &c); err != nil {
+		return nil, err
+	}
+	samples, err := e.query.QueryInstant(ctx, r.OrgID, apmQuery(c), now)
+	if err != nil {
+		return nil, err
+	}
+	unit, label := "", map[string]string{"error_rate": "error rate", "rps": "requests/s", "p50": "p50 latency", "p95": "p95 latency", "p99": "p99 latency"}[c.Metric]
+	switch c.Metric {
+	case "error_rate":
+		unit = "%"
+	case "p50", "p95", "p99":
+		unit = " ms"
+	}
+	var out []observation
+	for _, s := range samples {
+		if math.IsNaN(s.Value) {
+			continue
+		}
+		what := s.Labels["service"]
+		if s.Labels["route"] != "" {
+			what += " " + s.Labels["method"] + " " + s.Labels["route"]
+		}
+		out = append(out, observation{
+			instance: instanceKey(s.Labels),
+			value:    s.Value,
+			firing:   compare(s.Value, c.Op, c.Threshold),
+			summary: fmt.Sprintf("%s: %s is %s%s (threshold %s %s%s)", what, label,
+				strconv.FormatFloat(s.Value, 'f', 1, 64), unit, c.Op, strconv.FormatFloat(c.Threshold, 'f', -1, 64), unit),
+		})
+	}
+	return out, nil
+}
+
+func containerQuery(c ContainerRuleConfig) string {
+	host := ""
+	if c.HostID > 0 {
+		host = strconv.FormatInt(c.HostID, 10)
+	}
+	sel := matchers("host_id", host, "container", c.Container)
+	switch c.Metric {
+	case "restarts":
+		w := max(c.WindowMinutes, 1)
+		if c.WindowMinutes == 0 {
+			w = 10
+		}
+		return fmt.Sprintf("increase(container_restarts_total{%s}[%dm])", sel, w)
+	case "unhealthy":
+		return fmt.Sprintf("max_over_time(container_unhealthy{%s}[2m])", sel)
+	}
+	return fmt.Sprintf("1 - min_over_time(container_up{%s}[2m])", sel) // not_running: 1 = stopped
+}
+
+func (e *Engine) observeContainer(ctx context.Context, r sqlstore.Rule, now time.Time) ([]observation, error) {
+	var c ContainerRuleConfig
+	if err := json.Unmarshal([]byte(r.Config), &c); err != nil {
+		return nil, err
+	}
+	samples, err := e.query.QueryInstant(ctx, r.OrgID, containerQuery(c), now)
+	if err != nil {
+		return nil, err
+	}
+	var out []observation
+	for _, s := range samples {
+		if math.IsNaN(s.Value) {
+			continue
+		}
+		hostID, _ := strconv.ParseInt(s.Labels["host_id"], 10, 64)
+		name := s.Labels["container"] + " on " + s.Labels["host"]
+		o := observation{instance: instanceKey(s.Labels), hostID: hostID, value: s.Value}
+		switch c.Metric {
+		case "restarts":
+			th := c.Threshold
+			if th == 0 {
+				th = 3
+			}
+			w := c.WindowMinutes
+			if w == 0 {
+				w = 10
+			}
+			// increase() extrapolates; round so "4 restarts" reads naturally.
+			o.firing = math.Round(s.Value) > th
+			o.summary = fmt.Sprintf("container %s restarted %.0f times in %d min (threshold %.0f)", name, math.Round(s.Value), w, th)
+		case "unhealthy":
+			o.firing = s.Value >= 1
+			o.summary = fmt.Sprintf("container %s health check is failing", name)
+			if !o.firing {
+				o.summary = fmt.Sprintf("container %s is healthy", name)
+			}
+		default:
+			o.firing = s.Value >= 1
+			o.summary = fmt.Sprintf("container %s is not running", name)
+			if !o.firing {
+				o.summary = fmt.Sprintf("container %s is running", name)
+			}
+		}
+		out = append(out, o)
 	}
 	return out, nil
 }

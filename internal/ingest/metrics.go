@@ -33,6 +33,8 @@ const (
 	maxNameLen        = 200
 	maxLabelValueLen  = 512
 	maxProcesses      = 100
+	maxContainers     = 500
+	maxLocalChecks    = 200
 	maxFutureSkew     = 5 * time.Minute
 	maxHostnameLength = 255
 )
@@ -254,6 +256,27 @@ func latestFrom(b *pb.MetricBatch, seen time.Time) hosts.Latest {
 			})
 		}
 		l.ProcessesAt = seen
+	}
+	if b.Docker {
+		l.Docker = true
+		n := min(len(b.Containers), maxContainers)
+		l.Containers = make([]hosts.Container, 0, n)
+		for _, c := range b.Containers[:n] {
+			hc := hosts.Container{ID: c.Id, Name: truncate(c.Name, 200), Image: truncate(c.Image, 300), Service: truncate(c.Service, 200),
+				State: truncate(c.State, 20), Health: truncate(c.Health, 20), RestartCount: c.RestartCount,
+				CPUPercent: c.CpuPercent, MemBytes: c.MemBytes, MemLimitBytes: c.MemLimitBytes}
+			if c.StartedAtUnix > 0 {
+				hc.StartedAt = time.Unix(c.StartedAtUnix, 0)
+			}
+			l.Containers = append(l.Containers, hc)
+		}
+	}
+	for i, c := range b.Checks {
+		if i == maxLocalChecks {
+			break
+		}
+		l.LocalChecks = append(l.LocalChecks, hosts.LocalCheck{Name: truncate(c.Name, 100), Kind: c.Kind, Target: truncate(c.Target, 300),
+			OK: c.Ok, DurationMs: c.DurationMs, Error: truncate(c.Error, 500), At: time.UnixMilli(c.AtUnixMs)})
 	}
 	return l
 }

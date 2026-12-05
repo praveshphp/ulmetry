@@ -145,3 +145,66 @@ func TestStatusPage(t *testing.T) {
 		t.Errorf("page = %+v %v", p, err)
 	}
 }
+
+// TestMigration3AndDefaultsV2 simulates an org created before milestone 4:
+// it has the v1 defaults; after upgrading it gets only the v2 rules, and
+// existing rules, links and history survive the alert_rules rebuild.
+func TestMigration3AndDefaultsV2(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	a, _ := s.CreateOrg(ctx, "A", "a")
+	// Pretend the org was seeded with v1 and has a linked channel + history.
+	for _, d := range defaultRules {
+		if d.version == 1 {
+			r := d.rule
+			r.OrgID, r.Enabled = a.ID, true
+			s.CreateRule(ctx, r)
+		}
+	}
+	s.db.ExecContext(ctx, `UPDATE orgs SET defaults_seeded = 1 WHERE id = ?`, a.ID)
+	ch, _ := s.CreateChannel(ctx, Channel{OrgID: a.ID, Name: "c", Kind: "slack", Config: []byte("x")})
+	rules, _ := s.ListRules(ctx, a.ID)
+	r0 := rules[0]
+	r0.ChannelIDs = []int64{ch.ID}
+	s.UpdateRule(ctx, r0)
+	s.AddAlertEvent(ctx, AlertEvent{OrgID: a.ID, RuleID: r0.ID, RuleName: r0.Name, Severity: "critical", Instance: "x", Event: "firing", At: time.Now()})
+
+	// Re-run migration 3 explicitly (openTest already applied it to the
+	// empty schema) to prove it is safe on populated tables.
+	if err := s.runGoMigrationAgain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SeedDefaultRules(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rules, _ = s.ListRules(ctx, a.ID)
+	if len(rules) != len(defaultRules) {
+		t.Fatalf("rules after v2 seeding = %d, want %d", len(rules), len(defaultRules))
+	}
+	got, _ := s.GetRule(ctx, a.ID, r0.ID)
+	if len(got.ChannelIDs) != 1 {
+		t.Errorf("channel link lost in rebuild: %+v", got)
+	}
+	if evs, _ := s.ListAlertEvents(ctx, a.ID, 0, 10); len(evs) != 1 || evs[0].RuleID != r0.ID {
+		t.Errorf("history lost in rebuild: %+v", evs)
+	}
+	// A new kind is now accepted by the table.
+	if _, err := s.CreateRule(ctx, Rule{OrgID: a.ID, Name: "x", Kind: "apm", Config: "{}", Severity: "warning", Enabled: true}); err != nil {
+		t.Errorf("apm rule rejected: %v", err)
+	}
+	// Deleting a rule still cascades to its links (foreign keys back on).
+	s.DeleteRule(ctx, a.ID, r0.ID)
+	var n int
+	s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM rule_channels`).Scan(&n)
+	if n != 0 {
+		t.Errorf("rule_channels rows after delete = %d (foreign keys not re-enabled?)", n)
+	}
+}
+
+// runGoMigrationAgain re-applies migration 3 for the test above.
+func (s *Store) runGoMigrationAgain(ctx context.Context) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version = 3`); err != nil {
+		return err
+	}
+	return s.runGoMigration(ctx, 3, rebuildAlertRules)
+}

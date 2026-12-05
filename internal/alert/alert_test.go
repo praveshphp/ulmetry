@@ -396,3 +396,66 @@ func BenchmarkEvaluate1000Hosts(b *testing.B) {
 		e.engine.Evaluate(ctx)
 	}
 }
+
+// seedCounter writes a cumulative counter growing by perSec per second,
+// every 10 s for the 15 minutes up to now.
+func (e *env) seedCounter(t testing.TB, perSec float64, kv ...string) {
+	err := e.metrics.Use(e.org, func(db *tsdb.DB) error {
+		app := db.AppenderV2(context.Background())
+		ls := labels.FromStrings(kv...)
+		for s := -900; s <= 0; s += 10 {
+			app.Append(0, ls, 0, e.now.Add(time.Duration(s)*time.Second).UnixMilli(), perSec*float64(s+900), nil, nil, storage.AOptions{})
+		}
+		return app.Commit()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAPMRules(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	req := func(service, class string, rate float64) {
+		e.seedCounter(t, rate, "__name__", "http_server_requests_total", "service", service, "method", "GET",
+			"route", "/checkout", "status_class", class, "source", "access_log", "host_id", "1")
+	}
+	req("shop", "2xx", 9) // 10 req/s, 10% 5xx
+	req("shop", "5xx", 1)
+	req("blog", "2xx", 0.005) // quiet: 0.01 req/s, 50% errors — below min_rps
+	req("blog", "5xx", 0.005)
+	// Latency histogram for shop: 90% ≤ 0.1 s, the rest ≤ 2.5 s.
+	for le, frac := range map[string]float64{"0.1": 0.9, "2.5": 1, "+Inf": 1} {
+		e.seedCounter(t, 10*frac, "__name__", "http_server_request_duration_seconds_bucket", "service", "shop", "method", "GET",
+			"route", "/checkout", "le", le, "source", "access_log", "host_id", "1")
+	}
+	e.rule(t, sqlstore.Rule{Name: "Errors", Kind: "apm", Config: `{"metric":"error_rate","op":">","threshold":5,"min_rps":0.1}`})
+	e.rule(t, sqlstore.Rule{Name: "Slow checkout", Kind: "apm", Config: `{"service":"shop","route":"/checkout","metric":"p95","op":">","threshold":1000}`})
+	e.engine.Evaluate(ctx)
+	msgs := e.inbox.wait(t, 2)
+	all := strings.Join(msgs, "\n")
+	if !strings.Contains(all, "shop: error rate is 10.0% (threshold > 5%)") {
+		t.Errorf("error-rate alert missing:\n%s", all)
+	}
+	if strings.Contains(all, "blog") {
+		t.Errorf("quiet service fired despite min_rps:\n%s", all)
+	}
+	// p95 falls in the 0.1–2.5 s bucket: interpolated ≈ 1.9 s.
+	if !strings.Contains(all, "shop GET /checkout: p95 latency is") {
+		t.Errorf("latency alert missing:\n%s", all)
+	}
+}
+
+func TestContainerRestartRule(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	// 0.5 restarts/minute → 5 in 10 min.
+	e.seedCounter(t, 0.5/60, "__name__", "container_restarts_total", "container", "shop-web-1", "service", "web", "host", "web1", "host_id", "3")
+	e.seedCounter(t, 0, "__name__", "container_restarts_total", "container", "db-1", "service", "db", "host", "web1", "host_id", "3")
+	e.rule(t, sqlstore.Rule{Name: "Restarting", Kind: "container", Config: `{"metric":"restarts","threshold":3,"window_minutes":10}`})
+	e.engine.Evaluate(ctx)
+	msgs := e.inbox.wait(t, 1)
+	if !strings.Contains(msgs[0], "container shop-web-1 on web1 restarted 5 times in 10 min (threshold 3)") || e.inbox.count() != 1 {
+		t.Errorf("messages = %q", msgs)
+	}
+}

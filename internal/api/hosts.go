@@ -38,6 +38,9 @@ type hostDetailJSON struct {
 	Filesystems []hosts.Filesystem `json:"filesystems"`
 	Processes   []hosts.Process    `json:"processes"`
 	ProcessesAt *time.Time         `json:"processes_at"`
+	Docker      bool               `json:"docker"`
+	Containers  []hosts.Container  `json:"containers"`
+	LocalChecks []hosts.LocalCheck `json:"local_checks"`
 }
 
 func (a *API) toHostJSON(h sqlstore.Host, live hosts.Live, haveLive bool) hostJSON {
@@ -101,6 +104,7 @@ func (a *API) getHost(w http.ResponseWriter, r *http.Request) {
 	if ok {
 		d.Filesystems = live.Latest.Filesystems
 		d.Processes = live.Latest.Processes
+		d.Docker, d.Containers, d.LocalChecks = live.Latest.Docker, live.Latest.Containers, live.Latest.LocalChecks
 		if !live.Latest.ProcessesAt.IsZero() {
 			t := live.Latest.ProcessesAt
 			d.ProcessesAt = &t
@@ -111,6 +115,12 @@ func (a *API) getHost(w http.ResponseWriter, r *http.Request) {
 	}
 	if d.Processes == nil {
 		d.Processes = []hosts.Process{}
+	}
+	if d.Containers == nil {
+		d.Containers = []hosts.Container{}
+	}
+	if d.LocalChecks == nil {
+		d.LocalChecks = []hosts.LocalCheck{}
 	}
 	writeJSON(w, http.StatusOK, d)
 }

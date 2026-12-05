@@ -435,42 +435,67 @@ func (s *Store) StatusPageBySlug(ctx context.Context, slug string) (StatusPage, 
 
 // ---- default rules ----
 
-// defaultRules are created for every new org so alerting works out of the
-// box (notifications start once a channel is attached).
-var defaultRules = []Rule{
-	{Name: "Host down", Kind: "host_down", Config: `{"minutes":2}`, Severity: "critical"},
-	{Name: "High CPU", Kind: "metric", Config: `{"metric":"system_cpu_usage_percent","op":">","threshold":90}`, ForSeconds: 300, Severity: "warning"},
-	{Name: "Memory almost full", Kind: "metric", Config: `{"metric":"system_memory_used_percent","op":">","threshold":90}`, ForSeconds: 300, Severity: "warning"},
-	{Name: "Disk almost full", Kind: "metric", Config: `{"metric":"system_filesystem_used_percent","op":">","threshold":90}`, ForSeconds: 300, Severity: "critical"},
-	{Name: "Uptime check down", Kind: "uptime", Config: `{}`, Severity: "critical"},
-	{Name: "TLS certificate expiring", Kind: "tls", Config: `{"days":14}`, RepeatSeconds: 86400, Severity: "warning"},
+// defaultRule is a rule every org gets, introduced in a defaults version.
+type defaultRule struct {
+	version int
+	rule    Rule
 }
 
-// SeedDefaultRules adds the default rules to every org that hasn't had
-// them yet (once per org, so deleting a default rule is permanent).
+// defaultRules are created for every org so alerting works out of the box
+// (notifications start once a channel is attached). Each org records the
+// highest version it has received (orgs.defaults_seeded), so rules added
+// in a later version reach existing orgs exactly once, and deleting a
+// default rule is permanent.
+var defaultRules = []defaultRule{
+	{1, Rule{Name: "Host down", Kind: "host_down", Config: `{"minutes":2}`, Severity: "critical"}},
+	{1, Rule{Name: "High CPU", Kind: "metric", Config: `{"metric":"system_cpu_usage_percent","op":">","threshold":90}`, ForSeconds: 300, Severity: "warning"}},
+	{1, Rule{Name: "Memory almost full", Kind: "metric", Config: `{"metric":"system_memory_used_percent","op":">","threshold":90}`, ForSeconds: 300, Severity: "warning"}},
+	{1, Rule{Name: "Disk almost full", Kind: "metric", Config: `{"metric":"system_filesystem_used_percent","op":">","threshold":90}`, ForSeconds: 300, Severity: "critical"}},
+	{1, Rule{Name: "Uptime check down", Kind: "uptime", Config: `{}`, Severity: "critical"}},
+	{1, Rule{Name: "TLS certificate expiring", Kind: "tls", Config: `{"days":14}`, RepeatSeconds: 86400, Severity: "warning"}},
+	// Version 2 (milestone 4): containers and access-log APM.
+	{2, Rule{Name: "Container restarting", Kind: "container", Config: `{"metric":"restarts","threshold":3,"window_minutes":10}`, Severity: "critical"}},
+	{2, Rule{Name: "High error rate", Kind: "apm", Config: `{"metric":"error_rate","op":">","threshold":5,"min_rps":0.1}`, ForSeconds: 300, Severity: "warning"}},
+}
+
+func defaultsVersion() int {
+	v := 0
+	for _, d := range defaultRules {
+		v = max(v, d.version)
+	}
+	return v
+}
+
+// SeedDefaultRules gives every org the default rules it hasn't received.
 func (s *Store) SeedDefaultRules(ctx context.Context) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM orgs WHERE defaults_seeded = 0`)
+	latest := defaultsVersion()
+	rows, err := s.db.QueryContext(ctx, `SELECT id, defaults_seeded FROM orgs WHERE defaults_seeded < ?`, latest)
 	if err != nil {
 		return err
 	}
-	var orgs []int64
+	type orgVersion struct{ id, version int64 }
+	var orgs []orgVersion
 	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var o orgVersion
+		if err := rows.Scan(&o.id, &o.version); err != nil {
 			rows.Close()
 			return err
 		}
-		orgs = append(orgs, id)
+		orgs = append(orgs, o)
 	}
 	rows.Close()
-	for _, org := range orgs {
-		for _, r := range defaultRules {
-			r.OrgID, r.Enabled = org, true
+	for _, o := range orgs {
+		for _, d := range defaultRules {
+			if int64(d.version) <= o.version {
+				continue
+			}
+			r := d.rule
+			r.OrgID, r.Enabled = o.id, true
 			if _, err := s.CreateRule(ctx, r); err != nil {
 				return err
 			}
 		}
-		if _, err := s.db.ExecContext(ctx, `UPDATE orgs SET defaults_seeded = 1 WHERE id = ?`, org); err != nil {
+		if _, err := s.db.ExecContext(ctx, `UPDATE orgs SET defaults_seeded = ? WHERE id = ?`, latest, o.id); err != nil {
 			return err
 		}
 	}

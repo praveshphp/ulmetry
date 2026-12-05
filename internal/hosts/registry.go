@@ -10,6 +10,8 @@ package hosts
 import (
 	"context"
 	"log/slog"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -39,6 +41,32 @@ type Filesystem struct {
 	UsedPercent float64 `json:"used_percent"`
 }
 
+// Container is one Docker container's latest snapshot.
+type Container struct {
+	ID            string    `json:"id"`
+	Name          string    `json:"name"`
+	Image         string    `json:"image"`
+	Service       string    `json:"service"`
+	State         string    `json:"state"`
+	Health        string    `json:"health"`
+	StartedAt     time.Time `json:"started_at"`
+	RestartCount  uint32    `json:"restart_count"`
+	CPUPercent    float64   `json:"cpu_percent"`
+	MemBytes      uint64    `json:"mem_bytes"`
+	MemLimitBytes uint64    `json:"mem_limit_bytes"`
+}
+
+// LocalCheck is the latest result of a check run by the agent.
+type LocalCheck struct {
+	Name       string    `json:"name"`
+	Kind       string    `json:"kind"`
+	Target     string    `json:"target"`
+	OK         bool      `json:"ok"`
+	DurationMs float64   `json:"duration_ms"`
+	Error      string    `json:"error"`
+	At         time.Time `json:"at"`
+}
+
 // Latest holds a host's most recent headline values. A nil pointer means
 // "not reported yet" (e.g. CPU % needs two agent rounds).
 type Latest struct {
@@ -49,6 +77,10 @@ type Latest struct {
 	Filesystems []Filesystem `json:"filesystems"`
 	Processes   []Process    `json:"processes"`
 	ProcessesAt time.Time    `json:"processes_at"`
+
+	Docker      bool         `json:"docker"`     // the agent has Docker enabled
+	Containers  []Container  `json:"containers"` // replaced on every batch with Docker
+	LocalChecks []LocalCheck `json:"local_checks"`
 }
 
 // Live is what the registry knows about one host right now.
@@ -179,6 +211,20 @@ func (r *Registry) SetLatest(hostID int64, l Latest) {
 	if l.Filesystems == nil {
 		l.Filesystems = e.live.Latest.Filesystems
 	}
+	// Check results arrive only when a check ran: merge by name, keeping
+	// the newest result of each.
+	merged := map[string]LocalCheck{}
+	for _, c := range e.live.Latest.LocalChecks {
+		merged[c.Name] = c
+	}
+	for _, c := range l.LocalChecks {
+		merged[c.Name] = c
+	}
+	l.LocalChecks = l.LocalChecks[:0:0]
+	for _, c := range merged {
+		l.LocalChecks = append(l.LocalChecks, c)
+	}
+	slices.SortFunc(l.LocalChecks, func(a, b LocalCheck) int { return strings.Compare(a.Name, b.Name) })
 	e.live.Latest = l
 }
 
