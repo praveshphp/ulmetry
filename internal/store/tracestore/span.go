@@ -260,6 +260,10 @@ func decodeSpans(data []byte) ([]Span, error) {
 
 // ---- summaries ----
 
+// RouteAttr holds the normalised route the trace pipeline adds to request
+// spans that have a URL path but no http.route.
+const RouteAttr = "ulm.route"
+
 // Summary describes one trace for search results.
 type Summary struct {
 	TraceID    TraceID
@@ -272,7 +276,35 @@ type Summary struct {
 	HTTPStatus int
 	Error      bool
 	Spans      int
-	hasRoot    bool
+	// Endpoints lists the (service, route) of every request span in the
+	// trace, so a search for a downstream service or its endpoint finds
+	// traces that started elsewhere. At most maxEndpoints.
+	Endpoints []Endpoint
+	hasRoot   bool
+}
+
+// Endpoint is a service and route that handled part of a trace.
+type Endpoint struct{ Service, Route string }
+
+const maxEndpoints = 16
+
+// routeAttr returns a span's route: http.route, the pipeline's normalised
+// route, the raw URL path, or "".
+func routeAttr(sp *Span) string {
+	return firstNonEmpty(sp.Attr("http.route"), sp.Attr(RouteAttr), sp.Attr("url.path"), sp.Attr("http.target"))
+}
+
+// addEndpoint adds e to list unless it is there already or the list is full.
+func addEndpoint(list []Endpoint, e Endpoint) []Endpoint {
+	for _, x := range list {
+		if x == e {
+			return list
+		}
+	}
+	if len(list) >= maxEndpoints {
+		return list
+	}
+	return append(list, e)
 }
 
 // summarize builds the summary of a set of spans of one trace.
@@ -295,6 +327,9 @@ func summarize(spans []Span) Summary {
 		if sp.ParentID.IsZero() && (root == nil || sp.Start < root.Start) {
 			root = sp
 		}
+		if sp.Kind == KindServer || sp.ParentID.IsZero() {
+			s.Endpoints = addEndpoint(s.Endpoints, Endpoint{sp.Service, firstNonEmpty(routeAttr(sp), sp.Name)})
+		}
 	}
 	s.Duration = end - s.Start
 	if root == nil { // root not (yet) received: describe the earliest span
@@ -307,7 +342,7 @@ func summarize(spans []Span) Summary {
 		s.hasRoot = true
 	}
 	s.Service, s.Name = root.Service, root.Name
-	s.Route = firstNonEmpty(root.Attr("http.route"), root.Attr("url.path"), root.Attr("http.target"))
+	s.Route = routeAttr(root)
 	s.Method = firstNonEmpty(root.Attr("http.request.method"), root.Attr("http.method"))
 	s.HTTPStatus = atoi(firstNonEmpty(root.Attr("http.response.status_code"), root.Attr("http.status_code")))
 	if s.HTTPStatus >= 500 {
@@ -328,6 +363,10 @@ func merge(a, b Summary) Summary {
 	out.Start, out.Duration = start, end-start
 	out.Spans = a.Spans + b.Spans
 	out.Error = a.Error || b.Error
+	out.Endpoints = nil
+	for _, e := range append(append([]Endpoint{}, a.Endpoints...), b.Endpoints...) {
+		out.Endpoints = addEndpoint(out.Endpoints, e)
+	}
 	return out
 }
 
@@ -346,6 +385,11 @@ func encodeSummary(s Summary) []byte {
 	for _, str := range [...]string{s.Service, s.Name, s.Route, s.Method} {
 		b = appendStr(b, str)
 	}
+	// Added after the first format: decoders treat a missing list as empty.
+	b = binary.AppendUvarint(b, uint64(len(s.Endpoints)))
+	for _, e := range s.Endpoints {
+		b = appendStr(appendStr(b, e.Service), e.Route)
+	}
 	return b
 }
 
@@ -359,6 +403,12 @@ func decodeSummary(t TraceID, start int64, v []byte) (Summary, error) {
 		s.Error, s.hasRoot = f[0]&1 != 0, f[0]&2 != 0
 	}
 	s.Service, s.Name, s.Route, s.Method = r.str(), r.str(), r.str(), r.str()
+	if r.err == nil && len(r.b) > 0 {
+		n := min(int(r.uvarint()), maxEndpoints)
+		for i := 0; i < n && r.err == nil; i++ {
+			s.Endpoints = append(s.Endpoints, Endpoint{r.str(), r.str()})
+		}
+	}
 	return s, r.err
 }
 

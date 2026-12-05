@@ -87,6 +87,8 @@ func TestREDMetricsFromAllSpans(t *testing.T) {
 		}
 		p.Ingest(7, []tracestore.Span{span(i, 1, 0, 40*time.Millisecond, status, now), span(i, 2, 1, time.Millisecond, "", now)})
 	}
+	p.flushRED(context.Background()) // new series are sent at 0 first
+	p.now = func() time.Time { return now.Add(10 * time.Second) }
 	p.flushRED(context.Background())
 	got := map[string]float64{}
 	ms.Use(7, func(db *tsdb.DB) error {
@@ -121,4 +123,36 @@ func TestMemoryCapDecidesEarly(t *testing.T) {
 	if b := p.orgs[1].pendingBytes; b > 2000 {
 		t.Errorf("pending bytes %d over the cap", b)
 	}
+}
+
+// BenchmarkIngest: request metrics + buffering for 10-span traces.
+func BenchmarkIngest(b *testing.B) {
+	dir := b.TempDir()
+	ts := tracestore.NewManager(filepath.Join(dir, "t"), tracestore.Options{}, quiet)
+	ms := metricstore.New(filepath.Join(dir, "m"), metricstore.Options{}, quiet)
+	defer ts.Close()
+	defer ms.Close()
+	p := New(ts, ms, Options{MaxPendingBytes: 1 << 30}, quiet)
+	now := time.Now()
+	batch := make([]tracestore.Span, 0, 10)
+	b.ReportAllocs()
+	i := 0
+	for b.Loop() {
+		batch = batch[:0]
+		id := byte(i)
+		root := span(id, 1, 0, 30*time.Millisecond, "200", now)
+		root.TraceID[1], root.TraceID[2], root.TraceID[3] = byte(i>>8), byte(i>>16), byte(i>>24)
+		batch = append(batch, root)
+		for c := byte(2); c <= 10; c++ {
+			s := span(id, c, 1, time.Millisecond, "", now)
+			s.TraceID = root.TraceID
+			batch = append(batch, s)
+		}
+		p.Ingest(1, batch)
+		i++
+		if i%10000 == 0 { // decide periodically, as Run does
+			p.decideDue(now.Add(time.Hour))
+		}
+	}
+	b.ReportMetric(float64(b.N*10)/b.Elapsed().Seconds(), "spans/s")
 }

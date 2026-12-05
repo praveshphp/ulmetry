@@ -84,6 +84,21 @@ checks:
 
 The host page shows the results. To alert on them, add a metric rule on **Local check up (1 = up)** `< 1`. Two more default rules are added to every organisation: **Container restarting** (more than 3 restarts in 10 min) and **High error rate** (more than 5% 5xx for 5 min, ignoring services below 0.1 req/s).
 
+### Traces (OpenTelemetry)
+
+Apps instrumented with OpenTelemetry send traces straight to the server: OTLP/gRPC on port **4317**, OTLP/HTTP on **4318** (`POST /v1/traces`, protobuf or JSON), and both on the main port too. Authenticate with an ingest key: `authorization: Bearer ulm_...`. The **Setup** page in the dashboard has copy-paste instructions for PHP/CakePHP, WordPress and Python; [docs/traces.md](docs/traces.md) has the details.
+
+- **APM** counts every request from every trace (rate, errors, p50/p95/p99), listed per service with a *Traces* badge. Access-log numbers stay separate (*Access log* badge), so a request is never counted twice.
+- **Sampling:** the server waits until a trace is complete (10 s with no new spans), then keeps every trace with an error, every trace slower than its route's usual p95 (or ≥ 1 s), and 10% of the rest (`-trace-sample-rate`). Kept traces stay for 3 days (`-trace-retention`).
+- **Traces** appear under each APM service and endpoint (filter errors only, sort slowest first). A trace opens as a waterfall: spans in call order, the span with the most time of its own highlighted, attributes and exceptions on click.
+- **Logs ↔ traces:** "View logs" on a trace searches logs for its trace ID; a log line with a `trace_id` field gets a "View trace" button.
+
+Try it without an app — this sends demo traces with the official OpenTelemetry SDK:
+
+```bash
+make tracegen KEY=ulm_...      # 20 req/s for 1 minute to localhost:4318
+```
+
 ### Uptime checks and alerts
 
 **Uptime** checks websites (HTTP/HTTPS: status code, response time, optional "must contain" text, certificate expiry), ports (TCP) and hosts (ping) every 30 s to 5 min. A check counts as down after 2 failures in a row (configurable). Use **Test** in the editor to try a check before saving. Ticking "public" puts a check on the read-only status page at `/status/<org-slug>`; enable that page at the bottom of the Uptime page.
@@ -115,6 +130,7 @@ Channel secrets (bot tokens, webhook URLs) are encrypted with `ULM_SECRET_KEY`, 
 | `make bench` | Hot-path benchmarks (parsers, ingest, query) |
 | `make run-server` / `make run-agent` | Dev server / agent in WSL |
 | `make web` | Build the dashboard |
+| `make tracegen KEY=ulm_...` | Send demo OpenTelemetry traces to a local server |
 | `make proto` | Regenerate Protobuf code (needs `protoc`, `protoc-gen-go`, `protoc-gen-go-vtproto`) |
 | `make release` | Static Linux amd64 + arm64 binaries in `dist/` |
 
@@ -134,10 +150,12 @@ You can also put the same settings in `/etc/ulmetry/agent.yaml` (see `deploy/dev
 cmd/ulm-agent, cmd/ulm-server   binaries
 internal/agent/                 procfs parsers, host + process collectors, shipper, config
 internal/ingest/                agent ingest endpoint
-internal/store/                 sqlstore (SQLite config DB), metricstore (TSDB per org)
+internal/otlp/, internal/traces/ OTLP receiver (gRPC + HTTP), trace pipeline (request metrics, tail sampling)
+internal/store/                 sqlstore (SQLite config DB), metricstore (TSDB per org), logstore, tracestore
 internal/hosts/, internal/auth/ live host registry, API-key + session caches
 internal/query/, internal/api/  PromQL-subset engine, REST API
 internal/server/                wiring, HTTP server, background jobs
-proto/                          agent ↔ server Protobuf schema
+proto/                          agent ↔ server Protobuf schema, OTLP trace messages
+tools/tracegen/                 demo trace generator (official OpenTelemetry SDK)
 web/                            Preact + uPlot dashboard
 ```

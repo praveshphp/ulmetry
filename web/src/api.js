@@ -48,7 +48,11 @@ export const api = {
 
   // APM (request metrics from access logs; traces from milestone 5).
   apmServices: (range, host) => request('GET', `/api/v1/apm/services?${logParams({ range, host })}`),
-  apmEndpoints: (service, range, host) => request('GET', `/api/v1/apm/endpoints?${logParams({ service, range, host })}`),
+  apmEndpoints: (service, range, host, source) => request('GET', `/api/v1/apm/endpoints?${logParams({ service, range, host, source })}`),
+
+  // Traces. filters = { start, end, service, route, errors (1), min_ms, sort, limit }
+  tracesSearch: (filters) => request('GET', `/api/v1/traces/search?${logParams(filters)}`),
+  trace: (id) => request('GET', `/api/v1/traces/${encodeURIComponent(id)}`),
 
   // Alerts.
   activeAlerts: () => request('GET', '/api/v1/alerts/active'),

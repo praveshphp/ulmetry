@@ -19,7 +19,7 @@ BIN      := bin
 DATA     ?= ./data
 WSL_DISTRO ?= Ubuntu
 
-.PHONY: build build-server build-agent test bench run-server run-agent web proto release clean tidy
+.PHONY: build build-server build-agent test bench run-server run-agent web proto release clean tidy tracegen
 
 ## build: server for this OS + Linux agent (amd64)
 build: build-server build-agent
@@ -34,6 +34,13 @@ build-agent:
 ## test: unit tests for every package
 test:
 	go test ./...
+
+## tracegen: send demo OpenTelemetry traces (make tracegen KEY=ulm_... [OTLP=http://localhost:4318] [RPS=20] [DURATION=1m])
+OTLP ?= http://localhost:4318
+RPS ?= 20
+DURATION ?= 1m
+tracegen:
+	go run ./tools/tracegen -endpoint $(OTLP) -key $(KEY) -rps $(RPS) -duration $(DURATION)
 
 ## bench: hot-path benchmarks with allocation counts
 bench:

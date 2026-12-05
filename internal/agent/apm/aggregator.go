@@ -38,6 +38,11 @@ type routeStats struct {
 	sum      float64
 	timed    uint64 // requests with a known duration
 	lastSeen time.Time
+	// Which series have been sent before (bit per status class, plus the
+	// histogram). A brand-new series is first sent as 0, so rate() on the
+	// server sees its first requests as an increase instead of dropping them.
+	sentClass uint8
+	sentHist  bool
 }
 
 // Aggregator counts requests. Observe is called by the log collector,
@@ -174,21 +179,32 @@ func (a *Aggregator) Samples() []*pb.Sample {
 			return l
 		}
 		for c, n := range st.byClass {
-			if n > 0 {
-				out = append(out, &pb.Sample{Name: "http_server_requests_total", Value: float64(n), Labels: base("status_class", classNames[c])})
+			if n == 0 {
+				continue
 			}
+			v := float64(n)
+			if st.sentClass&(1<<c) == 0 { // new series: start it at 0
+				v = 0
+				st.sentClass |= 1 << c
+			}
+			out = append(out, &pb.Sample{Name: "http_server_requests_total", Value: v, Labels: base("status_class", classNames[c])})
 		}
 		if st.timed == 0 {
 			continue
 		}
+		scale := 1.0
+		if !st.sentHist { // new histogram: start every series at 0
+			scale = 0
+			st.sentHist = true
+		}
 		var cum uint64
 		for i, n := range st.buckets {
 			cum += n // histogram buckets are cumulative: count of requests ≤ le
-			out = append(out, &pb.Sample{Name: "http_server_request_duration_seconds_bucket", Value: float64(cum), Labels: base("le", bucketLabels[i])})
+			out = append(out, &pb.Sample{Name: "http_server_request_duration_seconds_bucket", Value: scale * float64(cum), Labels: base("le", bucketLabels[i])})
 		}
 		out = append(out,
-			&pb.Sample{Name: "http_server_request_duration_seconds_sum", Value: st.sum, Labels: base()},
-			&pb.Sample{Name: "http_server_request_duration_seconds_count", Value: float64(st.timed), Labels: base()})
+			&pb.Sample{Name: "http_server_request_duration_seconds_sum", Value: scale * st.sum, Labels: base()},
+			&pb.Sample{Name: "http_server_request_duration_seconds_count", Value: scale * float64(st.timed), Labels: base()})
 	}
 	return out
 }

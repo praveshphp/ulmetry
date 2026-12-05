@@ -514,11 +514,27 @@ var ErrBadQuery = errors.New("bad trace query")
 const scanBudget = 500_000 // summaries read per search at most
 
 func (q *Query) match(s *Summary) bool {
-	return (q.Service == "" || s.Service == q.Service) &&
-		(q.Route == "" || s.Route == q.Route || s.Name == q.Route) &&
+	return q.matchEndpoint(s) &&
 		(!q.ErrorsOnly || s.Error) &&
 		s.Duration >= q.MinDuration &&
 		s.Start+s.Duration >= q.Start && s.Start <= q.End
+}
+
+// matchEndpoint: the service/route filter matches the trace's root, or
+// any request span in it (a downstream service and its endpoint).
+func (q *Query) matchEndpoint(s *Summary) bool {
+	if q.Service == "" && q.Route == "" {
+		return true
+	}
+	if (q.Service == "" || s.Service == q.Service) && (q.Route == "" || s.Route == q.Route || s.Name == q.Route) {
+		return true
+	}
+	for _, e := range s.Endpoints {
+		if (q.Service == "" || e.Service == q.Service) && (q.Route == "" || e.Route == q.Route) {
+			return true
+		}
+	}
+	return false
 }
 
 // Search returns matching trace summaries: newest first, or slowest first.

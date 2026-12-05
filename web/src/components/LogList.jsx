@@ -1,6 +1,7 @@
 // A list of log entries: time, level, host, service, message. Click a row
 // to expand it (full message, parsed fields, source).
 import { useState } from 'preact/hooks';
+import { Link } from '../router.jsx';
 
 const levelLabel = { error: 'Error', warn: 'Warn', info: 'Info', debug: 'Debug' };
 
@@ -42,10 +43,24 @@ export function LogList({ entries, showHost = true, withDate = false, highlight 
   );
 }
 
+// Field names apps commonly use for the OpenTelemetry trace ID.
+const traceFields = ['trace_id', 'traceId', 'traceid', 'trace.id', 'otelTraceID'];
+
+// traceIdOf returns a log entry's trace ID (32 hex chars) if it has one.
+function traceIdOf(e) {
+  for (const k of traceFields) {
+    const v = e.fields?.[k];
+    if (v && /^[0-9a-fA-F]{32}$/.test(v)) return v.toLowerCase();
+  }
+  return '';
+}
+
 function LogDetail({ e }) {
   const fields = Object.entries(e.fields || {});
+  const traceId = traceIdOf(e);
   return (
     <div class="logdetail">
+      {traceId && <Link class="btn" href={`/traces/${traceId}`} style="float:right">View trace</Link>}
       <pre class="lfull">{e.message}</pre>
       <dl class="lfields">
         <dt>source</dt><dd>{e.source}</dd>

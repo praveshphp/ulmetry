@@ -1,10 +1,13 @@
-// APM: services → endpoints → endpoint charts. The numbers come from
-// access logs today (no code changes in your apps); OpenTelemetry traces
-// add to the same views in milestone 5.
+// APM: services → endpoints → endpoint charts and traces. Request numbers
+// come from access logs (no code changes in your apps) and from
+// OpenTelemetry traces; each source is listed separately so the same
+// request is never counted twice.
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { Chart } from '../components/Chart.jsx';
+import { Badge } from '../components/Form.jsx';
 import { Sparkline } from '../components/Sparkline.jsx';
+import { TraceList } from '../components/TraceList.jsx';
 import { fmtMs } from '../format.js';
 import { Link, navigate } from '../router.jsx';
 
@@ -15,6 +18,12 @@ const q = (v) => JSON.stringify(v); // PromQL string literal (same escaping as J
 const rpm = (rps) => (rps * 60 >= 100 ? Math.round(rps * 60).toLocaleString() : (rps * 60).toFixed(1));
 const pctCell = (v, warn) => (v == null ? '–' : <span class={v >= warn ? 'text-critical' : ''}>{v < 0.05 && v > 0 ? '<0.1' : v.toFixed(1)}%</span>);
 const msCell = (v) => (v == null ? '–' : fmtMs(v / 1000));
+
+const sourceLabel = { trace: 'Traces', access_log: 'Access log' };
+function SourceBadge({ source }) {
+  return source ? <Badge kind="neutral">{sourceLabel[source] || source}</Badge> : null;
+}
+const serviceHref = (s, range) => `/apm/${encodeURIComponent(s.service)}?range=${range}${s.source ? `&source=${s.source}` : ''}`;
 
 function useRange() {
   const [range, setRange] = useState(() => new URLSearchParams(location.search).get('range') || '1h');
@@ -66,8 +75,8 @@ function Services({ onUnauthorized }) {
             <thead><tr><th>Service</th><th class="r">Requests/min</th><th>Trend</th><th class="r">Errors (5xx)</th><th class="r">4xx</th><th class="r">Avg</th><th class="r">p95</th></tr></thead>
             <tbody>
               {data.map((s) => (
-                <tr class="clickable" onClick={() => navigate(`/apm/${encodeURIComponent(s.service)}?range=${range}`)}>
-                  <td><Link href={`/apm/${encodeURIComponent(s.service)}?range=${range}`}>{s.service}</Link></td>
+                <tr class="clickable" onClick={() => navigate(serviceHref(s, range))}>
+                  <td><Link href={serviceHref(s, range)}>{s.service}</Link> <SourceBadge source={s.source} /></td>
                   <td class="r">{rpm(s.rps)}</td>
                   <td><Sparkline values={s.spark} label={`requests per second over the last ${range}`} /></td>
                   <td class="r">{pctCell(s.error_rate, 5)}</td>
@@ -89,6 +98,7 @@ function NoData() {
     <div class="card empty help">
       <p><b>No request data yet.</b></p>
       <p class="muted">Ship an Nginx or OpenLiteSpeed access log with <code>parser: access</code> in the agent config. Add the request time to the log format (Nginx: <code>$request_time</code>) to get latency.</p>
+      <p class="muted">Or instrument your app with OpenTelemetry to get traces too — see <Link href="/setup">Setup</Link>.</p>
     </div>
   );
 }
@@ -99,21 +109,22 @@ function ServiceView({ service, theme, onUnauthorized }) {
   const [error, setError] = useState(null);
   const [open, setOpen] = useState(null); // selected endpoint key
   const [tick, setTick] = useState(0);
+  const source = new URLSearchParams(location.search).get('source') || '';
   useEffect(() => {
     let timer;
-    const load = () => api.apmEndpoints(service, range)
+    const load = () => api.apmEndpoints(service, range, undefined, source)
       .then((d) => { setRows(d.endpoints); setError(null); })
       .catch((e) => (e.message === 'not logged in' ? onUnauthorized() : setError(e.message)))
       .finally(() => { timer = setTimeout(() => { setTick((n) => n + 1); load(); }, 30000); });
     load();
     return () => clearTimeout(timer);
-  }, [service, range]);
+  }, [service, range, source]);
 
   const r = useMemo(() => {
     const end = Math.floor(Date.now() / 1000);
     return { start: end - rangeSeconds[range], end };
   }, [range, tick]);
-  const sel = `service=${q(service)}`;
+  const sel = `service=${q(service)}${source ? `,source=${q(source)}` : ''}`;
   const charts = useMemo(() => endpointCharts(sel), [sel]);
   const selected = rows?.find((x) => `${x.method} ${x.route}` === open);
   const epCharts = useMemo(() => (selected ? endpointCharts(`${sel},method=${q(selected.method)},route=${q(selected.route)}`) : null), [open, sel]);
@@ -122,6 +133,7 @@ function ServiceView({ service, theme, onUnauthorized }) {
     <>
       <div class="page-head">
         <Link href={`/apm?range=${range}`} class="muted">APM</Link><span class="muted">/</span><h1>{service}</h1>
+        <SourceBadge source={source} />
       </div>
       <div class="filters"><RangePicker range={range} onPick={pick} /></div>
       <div class="charts">
@@ -159,6 +171,10 @@ function ServiceView({ service, theme, onUnauthorized }) {
             {epCharts.map((c) => <Chart key={`ep-${c.title}`} {...c} range={r} refreshKey={tick} theme={theme} />)}
           </div>
         </>
+      )}
+      {source !== 'access_log' && (
+        <TraceList service={service} route={selected?.route} rangeSeconds={rangeSeconds[range]} refreshKey={tick}
+          title={selected ? `Traces of ${selected.method} ${selected.route}` : 'Traces'} />
       )}
     </>
   );

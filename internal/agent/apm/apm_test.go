@@ -76,6 +76,9 @@ func TestAggregatorCountsAndHistogram(t *testing.T) {
 	a.Observe("nginx", "GET", "/post/10", 404, 0, false)
 	a.Observe("nginx", "BREW", "/coffee", 418, 0.001, true)
 
+	if s := a.Samples(); len(s) == 0 || s[0].Value != 0 {
+		t.Fatalf("first flush should send new series at 0: %v", s)
+	}
 	s := a.Samples()
 	route := map[string]string{"service": "nginx", "method": "GET", "route": "/post/:id", "source": "access_log"}
 	with := func(k, v string) map[string]string {
@@ -130,6 +133,7 @@ func TestObserveEntry(t *testing.T) {
 	a.ObserveEntry(&pb.LogEntry{Service: "nginx", Fields: []*pb.Label{
 		{Name: "method", Value: "POST"}, {Name: "path", Value: "/checkout"}, {Name: "status", Value: "500"}, {Name: "duration_ms", Value: "1500.0"}}})
 	a.ObserveEntry(&pb.LogEntry{Service: "app", Message: "not a request"})
+	a.Samples() // the first flush sends new series at 0
 	s := a.Samples()
 	if v, ok := sample(s, "http_server_request_duration_seconds_sum", map[string]string{"route": "/checkout"}); !ok || v != 1.5 {
 		t.Errorf("sum = %v %v", v, ok)

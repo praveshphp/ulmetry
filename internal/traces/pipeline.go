@@ -177,7 +177,13 @@ func (p *Pipeline) observeRED(st *orgState, s *tracestore.Span) {
 		service = "unknown_service"
 	}
 	method := firstNonEmpty(s.Attr("http.request.method"), s.Attr("http.method"))
-	st.red.ObserveRoute(service, method, routeOf(s, &normCfg), httpStatus(s), float64(s.End-s.Start)/1e9, true)
+	route := routeOf(s, &normCfg)
+	if s.Attr("http.route") == "" && route != s.Name {
+		// Record the normalised route on the span, so trace search by route
+		// matches the APM endpoint list (/orders/:id, not /orders/123).
+		s.Attrs = append(s.Attrs, tracestore.Attr{Key: tracestore.RouteAttr, Value: route})
+	}
+	st.red.ObserveRoute(service, method, route, httpStatus(s), float64(s.End-s.Start)/1e9, true)
 }
 
 // Run decides complete traces every second and flushes request metrics

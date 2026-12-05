@@ -204,3 +204,37 @@ func BenchmarkAppend(b *testing.B) {
 	}
 	b.ReportMetric(float64(b.N*len(spans))/b.Elapsed().Seconds(), "spans/s")
 }
+
+func TestSearchMatchesDownstreamService(t *testing.T) {
+	s := open(t, t.TempDir())
+	defer s.Close()
+	spans := trace(9, base, 300*time.Millisecond, "shop-web", "/checkout", false, 1)
+	// payments handles part of the request (its own SERVER span), sealed
+	// separately to exercise merge.
+	pay := Span{TraceID: tid(9), SpanID: SpanID{3, 9}, ParentID: spans[1].SpanID, Name: "POST /charge", Kind: KindServer,
+		Start: base + 1000, End: base + 2000, Service: "payments", Attrs: []Attr{{"http.route", "/charge"}}}
+	s.Append(spans)
+	s.Flush()
+	s.Append([]Span{pay})
+	win := Query{Start: base - int64(time.Minute), End: base + int64(time.Minute), Limit: 10}
+	for _, tc := range []struct {
+		service, route string
+		want           int
+	}{{"payments", "", 1}, {"payments", "/charge", 1}, {"shop-web", "/checkout", 1}, {"payments", "/checkout", 0}, {"other", "", 0}} {
+		q := win
+		q.Service, q.Route = tc.service, tc.route
+		if res, _, _ := s.Search(q); len(res) != tc.want {
+			t.Errorf("service=%q route=%q: %d traces, want %d", tc.service, tc.route, len(res), tc.want)
+		}
+	}
+}
+
+func TestDecodeSummaryWithoutEndpoints(t *testing.T) {
+	// Summaries written before the endpoint list existed end after Method.
+	full := encodeSummary(Summary{Duration: 5, Spans: 2, Service: "a", Name: "n", Route: "/r", Method: "GET"})
+	old := full[:len(full)-1] // drop the (empty) endpoint count
+	s, err := decodeSummary(tid(1), base, old)
+	if err != nil || s.Route != "/r" || s.Method != "GET" || len(s.Endpoints) != 0 {
+		t.Errorf("decode old summary = %+v, %v", s, err)
+	}
+}
