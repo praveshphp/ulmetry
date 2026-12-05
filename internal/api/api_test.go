@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
@@ -219,11 +220,13 @@ func TestQueryRangeJSON(t *testing.T) {
 			Values []*float64        `json:"values"`
 		} `json:"series"`
 	}
-	code := e.get(t, "/api/v1/metrics/query_range?query=vector(1)&start=1700000040&end=1700000640&step=60", alice, &res)
+	// A recent range: older ones are served from rollups with a coarser step.
+	start := time.Now().Add(-time.Hour).Unix() / 60 * 60
+	code := e.get(t, fmt.Sprintf("/api/v1/metrics/query_range?query=vector(1)&start=%d&end=%d&step=60", start, start+600), alice, &res)
 	if code != 200 {
 		t.Fatalf("status %d", code)
 	}
-	if res.Start != 1700000040 || res.Step != 60 || len(res.Series) != 1 || len(res.Series[0].Values) != 11 {
+	if res.Start != start || res.Step != 60 || len(res.Series) != 1 || len(res.Series[0].Values) != 11 {
 		t.Errorf("result = %+v", res)
 	}
 	// Bad query → 400 with an error message, not 500.

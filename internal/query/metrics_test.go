@@ -112,10 +112,10 @@ func TestQueryRejectsOutsideSubset(t *testing.T) {
 		}
 	}
 	limits := []RangeRequest{
-		{OrgID: 1, Query: "x", Start: end, End: start},                                                 // reversed
-		{OrgID: 1, Query: "x", Start: end.Add(-60 * 24 * time.Hour), End: end},                         // too long
-		{OrgID: 1, Query: "x", Start: start, End: end, Step: 100 * time.Millisecond},                   // step too small
-		{OrgID: 1, Query: "x", Start: end.Add(-14 * 24 * time.Hour), End: end, Step: 10 * time.Second}, // too many points
+		{OrgID: 1, Query: "x", Start: end, End: start},                                      // reversed
+		{OrgID: 1, Query: "x", Start: end.Add(-500 * 24 * time.Hour), End: end},             // too long
+		{OrgID: 1, Query: "x", Start: start, End: end, Step: 100 * time.Millisecond},        // step too small
+		{OrgID: 1, Query: "x", Start: end.Add(-5 * time.Hour), End: end, Step: time.Second}, // too many points
 	}
 	for i, r := range limits {
 		if _, err := e.QueryRange(context.Background(), r); !errors.Is(err, ErrBadRequest) {
@@ -180,5 +180,63 @@ func TestQueryInstant(t *testing.T) {
 	}
 	if _, err := e.QueryInstant(context.Background(), 1, `sum(`, end); !errors.Is(err, ErrBadRequest) {
 		t.Errorf("bad query: %v", err)
+	}
+}
+
+// TestRollupResolutions: long ranges read rollups (merged with recent raw
+// data) and give the same rates and averages as raw data would.
+func TestRollupResolutions(t *testing.T) {
+	e, m := newTestEngine(t)
+	end := time.Now().Truncate(time.Minute)
+	start := end.Add(-9 * 24 * time.Hour)
+	err := m.Use(1, func(db *tsdb.DB) error {
+		app := db.AppenderV2(context.Background())
+		c := labels.FromStrings("__name__", "http_server_requests_total", "route", "/")
+		g := labels.FromStrings("__name__", "system_load1", "host", "web1")
+		n := 0.0
+		for ts := start; !ts.After(end); ts = ts.Add(30 * time.Second) {
+			n += 3 // 0.1 per second
+			app.Append(0, c, 0, ts.UnixMilli(), n, nil, nil, storage.AOptions{})
+			app.Append(0, g, 0, ts.UnixMilli(), 5, nil, nil, storage.AOptions{})
+		}
+		return app.Commit()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RollupOrg(context.Background(), 1, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if m.Watermark(1, metricstore.Res1h).IsZero() {
+		t.Fatal("no 1h rollups")
+	}
+	for _, span := range []time.Duration{48 * time.Hour, 8 * 24 * time.Hour} {
+		for q, want := range map[string]float64{
+			`sum(rate(http_server_requests_total[$window]))`: 0.1,
+			`avg(avg_over_time(system_load1[$window]))`:      5,
+			`avg(system_load1)`:                              5, // plain selector: needs the longer lookback
+		} {
+			res, err := e.QueryRange(context.Background(), RangeRequest{OrgID: 1, Query: q, Start: end.Add(-span), End: end})
+			if err != nil {
+				t.Fatalf("%s over %s: %v", q, span, err)
+			}
+			if len(res.Series) != 1 {
+				t.Fatalf("%s over %s: %d series", q, span, len(res.Series))
+			}
+			vals := res.Series[0].Values
+			missing := 0
+			for i, v := range vals[1 : len(vals)-1] { // edges may be partial
+				if math.IsNaN(v) {
+					missing++
+					continue
+				}
+				if math.Abs(v-want) > want*0.02 {
+					t.Fatalf("%s over %s: point %d = %v, want %v", q, span, i+1, v, want)
+				}
+			}
+			if missing > 0 {
+				t.Errorf("%s over %s: %d gaps of %d points", q, span, missing, len(vals))
+			}
+		}
 	}
 }

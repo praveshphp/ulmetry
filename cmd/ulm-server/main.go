@@ -102,6 +102,8 @@ func cmdServe(args []string) error {
 	data := dataFlag(fs)
 	listen := fs.String("listen", env("ULM_LISTEN", ":8080"), "listen address (env ULM_LISTEN)")
 	retention := fs.Duration("retention", 15*24*time.Hour, "raw metric retention")
+	retention1m := fs.Duration("retention-1m", 90*24*time.Hour, "1-minute metric rollup retention")
+	retention1h := fs.Duration("retention-1h", 365*24*time.Hour, "1-hour metric rollup retention")
 	logRetention := fs.Duration("log-retention", 7*24*time.Hour, "log retention")
 	secure := fs.Bool("secure-cookies", os.Getenv("ULM_SECURE_COOKIES") == "1", "mark cookies Secure (set when served over HTTPS)")
 	publicURL := fs.String("public-url", os.Getenv("ULM_PUBLIC_URL"), "dashboard URL for links in notifications, e.g. https://app.example.com (env ULM_PUBLIC_URL)")
@@ -131,7 +133,7 @@ func cmdServe(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return server.Run(ctx, server.Config{
-		DataDir: *data, Listen: *listen, Retention: *retention, LogRetention: *logRetention, SecureCookies: *secure,
+		DataDir: *data, Listen: *listen, Retention: *retention, Retention1m: *retention1m, Retention1h: *retention1h, LogRetention: *logRetention, SecureCookies: *secure,
 		PublicURL: *publicURL, SMTP: smtpCfg, BlockPrivateTargets: *blockPrivate, Log: log,
 		TraceRetention: *traceRetention, TraceSampleRate: *sampleRate, OTLPGRPCListen: *otlpGRPC, OTLPHTTPListen: *otlpHTTP,
 	})

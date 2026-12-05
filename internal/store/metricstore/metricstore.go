@@ -22,9 +22,11 @@ import (
 	"github.com/prometheus/prometheus/util/compression"
 )
 
-// Options configure every org's TSDB.
+// Options configure every org's TSDBs.
 type Options struct {
 	Retention   time.Duration // how long raw samples are kept (default 15 days)
+	Retention1m time.Duration // 1-minute rollups (default 90 days)
+	Retention1h time.Duration // 1-hour rollups (default 1 year)
 	IdleTimeout time.Duration // close an org's TSDB after this long unused (default 30 min)
 }
 
@@ -37,8 +39,17 @@ type Manager struct {
 	// mu guards dbs. Opening a TSDB happens with mu held, so two requests
 	// for the same new org can't open it twice.
 	mu     sync.Mutex
-	dbs    map[int64]*orgDB
+	dbs    map[dbKey]*orgDB
 	closed bool
+
+	stateMu sync.Mutex // guards rollup watermarks (see rollup.go)
+	states  map[int64]*rollupState
+}
+
+// dbKey names one TSDB: an org's raw data or one of its rollups.
+type dbKey struct {
+	org int64
+	res Resolution
 }
 
 // orgDB is one open TSDB plus bookkeeping for idle closing.
@@ -56,16 +67,27 @@ func New(dataDir string, opts Options, log *slog.Logger) *Manager {
 	if opts.Retention == 0 {
 		opts.Retention = 15 * 24 * time.Hour
 	}
+	if opts.Retention1m == 0 {
+		opts.Retention1m = 90 * 24 * time.Hour
+	}
+	if opts.Retention1h == 0 {
+		opts.Retention1h = 365 * 24 * time.Hour
+	}
 	if opts.IdleTimeout == 0 {
 		opts.IdleTimeout = 30 * time.Minute
 	}
-	return &Manager{dataDir: dataDir, opts: opts, log: log, dbs: make(map[int64]*orgDB)}
+	return &Manager{dataDir: dataDir, opts: opts, log: log, dbs: make(map[dbKey]*orgDB), states: map[int64]*rollupState{}}
 }
 
-// Use runs fn with org's TSDB, opening it if needed. The TSDB stays open
-// at least until fn returns. Do not keep db after fn returns.
+// Use runs fn with org's raw TSDB, opening it if needed. The TSDB stays
+// open at least until fn returns. Do not keep db after fn returns.
 func (m *Manager) Use(orgID int64, fn func(db *tsdb.DB) error) error {
-	o, err := m.acquire(orgID)
+	return m.UseRes(orgID, Raw, fn)
+}
+
+// UseRes is Use for one resolution: Raw or a rollup.
+func (m *Manager) UseRes(orgID int64, res Resolution, fn func(db *tsdb.DB) error) error {
+	o, err := m.acquire(dbKey{orgID, res})
 	if err != nil {
 		return err
 	}
@@ -74,23 +96,23 @@ func (m *Manager) Use(orgID int64, fn func(db *tsdb.DB) error) error {
 	return fn(o.db)
 }
 
-func (m *Manager) acquire(orgID int64) (*orgDB, error) {
-	if orgID <= 0 {
-		return nil, fmt.Errorf("metricstore: invalid org id %d", orgID)
+func (m *Manager) acquire(key dbKey) (*orgDB, error) {
+	if key.org <= 0 {
+		return nil, fmt.Errorf("metricstore: invalid org id %d", key.org)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
 		return nil, ErrClosed
 	}
-	o, ok := m.dbs[orgID]
+	o, ok := m.dbs[key]
 	if !ok {
-		db, err := m.open(orgID)
+		db, err := m.open(key)
 		if err != nil {
 			return nil, err
 		}
 		o = &orgDB{db: db}
-		m.dbs[orgID] = o
+		m.dbs[key] = o
 	}
 	o.refs++
 	o.lastUsed = time.Now()
@@ -104,25 +126,42 @@ func (m *Manager) release(o *orgDB) {
 	m.mu.Unlock()
 }
 
-// Dir returns the TSDB directory of an org.
-func (m *Manager) Dir(orgID int64) string {
-	return filepath.Join(m.dataDir, "orgs", strconv.FormatInt(orgID, 10), "tsdb")
+// Dir returns the raw TSDB directory of an org.
+func (m *Manager) Dir(orgID int64) string { return m.dir(dbKey{orgID, Raw}) }
+
+// OrgDir returns an org's folder.
+func (m *Manager) OrgDir(orgID int64) string {
+	return filepath.Join(m.dataDir, "orgs", strconv.FormatInt(orgID, 10))
 }
 
-func (m *Manager) open(orgID int64) (*tsdb.DB, error) {
-	dir := m.Dir(orgID)
+func (m *Manager) dir(key dbKey) string {
+	return filepath.Join(m.OrgDir(key.org), key.res.dirName())
+}
+
+func (m *Manager) open(key dbKey) (*tsdb.DB, error) {
+	orgID := key.org
+	dir := m.dir(key)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, err
 	}
 	opts := tsdb.DefaultOptions()
-	opts.RetentionDuration = m.opts.Retention.Milliseconds()
-	// Compact 2 h blocks into bigger ones (up to 10% of retention, like the
+	retention := m.retention(key.res)
+	opts.RetentionDuration = retention.Milliseconds()
+	if key.res != Raw {
+		// Rollups hold few samples per series: bigger blocks mean fewer files.
+		opts.MinBlockDuration = (24 * time.Hour).Milliseconds()
+	}
+	// Compact blocks into bigger ones (up to 10% of retention, like the
 	// Prometheus server does) so long-range queries open fewer files.
-	opts.MaxBlockDuration = max(opts.MinBlockDuration, (m.opts.Retention / 10).Milliseconds())
+	opts.MaxBlockDuration = max(opts.MinBlockDuration, (retention / 10).Milliseconds())
 	opts.WALCompression = compression.Snappy
 	// Agents replay buffered batches after an outage; accept samples up to
 	// 2 h older than the newest one instead of rejecting them.
 	opts.OutOfOrderTimeWindow = (2 * time.Hour).Milliseconds()
+	if key.res != Raw {
+		// A rollup run repeated after a crash rewrites the same (old) buckets.
+		opts.OutOfOrderTimeWindow = (48 * time.Hour).Milliseconds()
+	}
 	// The defaults suit one big Prometheus. We run one TSDB per org, so
 	// shrink the fixed per-instance costs (series map stripes and the head
 	// chunk write buffer, 4 MiB by default).
@@ -131,7 +170,7 @@ func (m *Manager) open(orgID int64) (*tsdb.DB, error) {
 
 	db, err := tsdb.Open(dir, m.log.With("org_id", orgID), nil, opts, nil)
 	if err != nil {
-		return nil, fmt.Errorf("open tsdb for org %d: %w", orgID, err)
+		return nil, fmt.Errorf("open tsdb for org %d (%s): %w", orgID, key.res, err)
 	}
 	m.log.Info("opened org tsdb", "org_id", orgID, "dir", dir)
 	return db, nil
@@ -155,11 +194,11 @@ func (m *Manager) RunIdleCloser(ctx context.Context) {
 func (m *Manager) closeIdle(now time.Time) {
 	m.mu.Lock()
 	var toClose []*tsdb.DB
-	for id, o := range m.dbs {
+	for key, o := range m.dbs {
 		if o.refs == 0 && now.Sub(o.lastUsed) > m.opts.IdleTimeout {
 			toClose = append(toClose, o.db)
-			delete(m.dbs, id)
-			m.log.Info("closing idle org tsdb", "org_id", id)
+			delete(m.dbs, key)
+			m.log.Info("closing idle org tsdb", "org_id", key.org, "resolution", key.res.String())
 		}
 	}
 	m.mu.Unlock()
@@ -171,7 +210,7 @@ func (m *Manager) closeIdle(now time.Time) {
 	}
 }
 
-// OpenCount returns how many org TSDBs are open (for tests and metrics).
+// OpenCount returns how many TSDBs (raw and rollup) are open.
 func (m *Manager) OpenCount() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -183,7 +222,7 @@ func (m *Manager) Close() error {
 	m.mu.Lock()
 	m.closed = true
 	dbs := m.dbs
-	m.dbs = map[int64]*orgDB{}
+	m.dbs = map[dbKey]*orgDB{}
 	m.mu.Unlock()
 	var errs []error
 	for _, o := range dbs {

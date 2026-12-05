@@ -7,7 +7,7 @@ import { fmtAgo, fmtDateTime, fmtMs, fmtSpan } from '../format.js';
 import { Link, navigate } from '../router.jsx';
 import { CheckEditor, checkStatus, tlsDays } from './Uptime.jsx';
 
-const RANGES = [{ key: '1h', s: 3600 }, { key: '24h', s: 86400 }, { key: '7d', s: 604800 }];
+const RANGES = [{ key: '1h', s: 3600 }, { key: '24h', s: 86400 }, { key: '7d', s: 604800 }, { key: '30d', s: 2592000 }, { key: '90d', s: 7776000 }];
 
 export function CheckDetail({ id, theme, onUnauthorized }) {
   const [data, setData] = useState(null);

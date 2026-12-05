@@ -15,6 +15,8 @@ const RANGES = [
   { key: '6h', seconds: 6 * 3600 },
   { key: '24h', seconds: 24 * 3600 },
   { key: '7d', seconds: 7 * 86400 },
+  { key: '30d', seconds: 30 * 86400 },
+  { key: '90d', seconds: 90 * 86400 },
 ];
 
 // Fixed colour per CPU mode / direction: colour follows the entity.

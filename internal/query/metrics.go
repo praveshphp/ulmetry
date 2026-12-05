@@ -18,6 +18,7 @@ import (
 
 	"github.com/prometheus/prometheus/promql"
 	"github.com/prometheus/prometheus/promql/parser"
+	"github.com/prometheus/prometheus/storage"
 	"github.com/prometheus/prometheus/tsdb"
 
 	"github.com/praveshphp/ulmetry/internal/store/metricstore"
@@ -26,9 +27,9 @@ import (
 // Limits on a single range query.
 const (
 	MaxQueryLength = 4096
-	MaxRange       = 32 * 24 * time.Hour
-	MaxPoints      = 11000 // per series, same cap as Prometheus
-	TargetPoints   = 600   // what automatic step aims for (300–1,000 per the plan)
+	MaxRange       = 400 * 24 * time.Hour // 1-hour rollups are kept a year
+	MaxPoints      = 11000                // per series, same cap as Prometheus
+	TargetPoints   = 600                  // what automatic step aims for (300–1,000 per the plan)
 	MinStep        = 10 * time.Second
 	MaxSeries      = 500
 	queryTimeout   = 15 * time.Second
@@ -123,6 +124,10 @@ func (e *Engine) QueryRange(ctx context.Context, req RangeRequest) (*RangeResult
 	if step <= 0 {
 		step = AutoStep(span)
 	}
+	// On rollups a step spans at least two buckets, so every point's window
+	// holds two samples and none straddles the rollup/raw switch point.
+	resol := e.resolution(req.OrgID, req.Start, span)
+	step = max(step, 2*resol.Step())
 	if step < time.Second {
 		return nil, badRequest("step must be at least 1s")
 	}
@@ -136,19 +141,21 @@ func (e *Engine) QueryRange(ctx context.Context, req RangeRequest) (*RangeResult
 	startMs := req.Start.UnixMilli() / stepMs * stepMs
 	endMs := (req.End.UnixMilli() + stepMs - 1) / stepMs * stepMs
 
-	qs := ExpandWindow(req.Query, step)
+	qs := expandWindow(req.Query, step, resol.Step())
 	if err := e.check(qs); err != nil {
 		return nil, err
 	}
 
-	key := cacheKey(req.OrgID, qs, startMs, endMs, stepMs)
+	key := cacheKey(req.OrgID, resol.String()+qs, startMs, endMs, stepMs)
 	if r, ok := e.cache.get(key); ok {
 		return r, nil
 	}
 
 	var res *RangeResult
-	err := e.metrics.Use(req.OrgID, func(db *tsdb.DB) error {
-		opts := promql.NewPrometheusQueryOpts(false, 0, nil)
+	err := e.metrics.UseQueryable(req.OrgID, resol, step, func(db storage.Queryable) error {
+		// Rollup samples are a bucket apart, so a plain selector must look
+		// back further than the default 2 min to find one.
+		opts := promql.NewPrometheusQueryOpts(false, lookback(resol), nil)
 		q, err := e.engine.NewRangeQuery(ctx, db, opts, qs, time.UnixMilli(startMs), time.UnixMilli(endMs), step)
 		if err != nil {
 			return badRequest("%v", err)
@@ -237,11 +244,15 @@ func AutoStep(span time.Duration) time.Duration {
 // *_over_time and rate functions: the step, but at least 30 s. The dashboard
 // writes e.g. avg_over_time(system_load1{host_id="3"}[$window]) so each
 // point averages its whole bucket instead of sampling one value.
-func ExpandWindow(q string, step time.Duration) string {
+func ExpandWindow(q string, step time.Duration) string { return expandWindow(q, step, 0) }
+
+// expandWindow also makes the window at least two rollup buckets, so
+// rate() always has two samples to compare.
+func expandWindow(q string, step, bucket time.Duration) string {
 	if !strings.Contains(q, "$window") {
 		return q
 	}
-	w := max(step, minWindow)
+	w := max(step, minWindow, 2*bucket)
 	return strings.ReplaceAll(q, "$window", strconv.FormatInt(int64(w/time.Second), 10)+"s")
 }
 
@@ -291,4 +302,37 @@ func (e *Engine) QueryInstant(ctx context.Context, orgID int64, qs string, t tim
 		return nil
 	})
 	return out, err
+}
+
+// Resolution thresholds (from the plan): up to 6 h of range reads raw
+// data, up to 7 days reads 1-minute rollups, longer reads 1-hour rollups.
+const (
+	rawMaxSpan = 6 * time.Hour
+	m1MaxSpan  = 7 * 24 * time.Hour
+)
+
+// resolution picks the data a range query reads. Queries starting before
+// a resolution's retention move to the next coarser one, so old ranges
+// still find data.
+func (e *Engine) resolution(org int64, start time.Time, span time.Duration) metricstore.Resolution {
+	res := metricstore.Raw
+	switch {
+	case span > m1MaxSpan:
+		res = metricstore.Res1h
+	case span > rawMaxSpan:
+		res = metricstore.Res1m
+	}
+	age := time.Since(start)
+	if res == metricstore.Raw && age > e.metrics.Retention(metricstore.Raw) {
+		res = metricstore.Res1m
+	}
+	if res == metricstore.Res1m && age > e.metrics.Retention(metricstore.Res1m) {
+		res = metricstore.Res1h
+	}
+	return res
+}
+
+// lookback is how far a plain selector looks back for a sample.
+func lookback(res metricstore.Resolution) time.Duration {
+	return max(2*time.Minute, 2*res.Step())
 }

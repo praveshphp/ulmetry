@@ -40,6 +40,8 @@ type Config struct {
 	DataDir             string        // e.g. /var/lib/ulmetry
 	Listen              string        // e.g. ":8080"
 	Retention           time.Duration // raw metric retention
+	Retention1m         time.Duration // 1-minute rollups (default 90 days)
+	Retention1h         time.Duration // 1-hour rollups (default 1 year)
 	LogRetention        time.Duration // log retention (default 7 days)
 	SecureCookies       bool          // set when served over HTTPS
 	PublicURL           string        // dashboard URL used in notification links
@@ -72,7 +74,7 @@ func Run(ctx context.Context, cfg Config) error {
 		log.Warn("no organisation yet: run `ulm-server init` to create one and get an ingest key")
 	}
 
-	metrics := metricstore.New(cfg.DataDir, metricstore.Options{Retention: cfg.Retention}, log)
+	metrics := metricstore.New(cfg.DataDir, metricstore.Options{Retention: cfg.Retention, Retention1m: cfg.Retention1m, Retention1h: cfg.Retention1h}, log)
 	defer metrics.Close()
 
 	keys := auth.NewKeyCache(store, log)
@@ -149,6 +151,7 @@ func Run(ctx context.Context, cfg Config) error {
 	start(keys.Run)
 	start(func(ctx context.Context) { registry.RunFlusher(ctx, 10*time.Second) })
 	start(metrics.RunIdleCloser)
+	start(metrics.RunRollups) // 1-minute and 1-hour rollups, hourly
 	start(logs.Run)
 	start(checks.Run)
 	start(dispatcher.Run)
