@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -53,6 +54,7 @@ type Config struct {
 	BackupDir           string        // "" = backups off
 	BackupEvery         time.Duration // scheduled backup interval (0 = on request only)
 	BackupKeep          int           // backups to keep
+	TLS                 TLSOptions    // HTTPS (off when empty)
 	TraceSampleRate     float64       // share of ordinary traces kept (default 0.1)
 	OTLPGRPCListen      string        // e.g. ":4317" ("" = off; gRPC is also served on the main port)
 	OTLPHTTPListen      string        // e.g. ":4318" ("" = off; /v1/traces is also on the main port)
@@ -107,6 +109,16 @@ func Run(ctx context.Context, cfg Config) error {
 	logs.OnAppend = counters.Observe // count log-match rules at ingest
 	alerts := alert.NewEngine(store, engine, registry, checks, counters, dispatcher, strings.TrimRight(cfg.PublicURL, "/"), log)
 
+	// HTTPS: certificates, plus a plain-HTTP port for challenges and redirects.
+	var tlsCfg *tls.Config
+	var httpHandler http.Handler
+	if cfg.TLS.Enabled() {
+		if tlsCfg, httpHandler, err = setupTLS(cfg.TLS, cfg.DataDir, cfg.Listen, log); err != nil {
+			return err
+		}
+		cfg.SecureCookies = true // cookies only travel over HTTPS
+	}
+
 	// OpenTelemetry traces: receiver -> pipeline (request metrics + tail
 	// sampling) -> trace store.
 	traceStore := tracestore.NewManager(cfg.DataDir, tracestore.Options{Retention: cfg.TraceRetention}, log)
@@ -135,7 +147,8 @@ func Run(ctx context.Context, cfg Config) error {
 
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           withGRPC(grpcServer, securityHeaders(mux)),
+		Handler:           withGRPC(grpcServer, securityHeaders(mux, tlsCfg != nil)),
+		TLSConfig:         tlsCfg,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,
@@ -184,7 +197,7 @@ func Run(ctx context.Context, cfg Config) error {
 		stopBG()
 		wg.Wait()
 	}
-	otlpServers, err := startOTLP(cfg, receiver, grpcServer, log)
+	otlpServers, err := startOTLP(cfg, receiver, grpcServer, tlsCfg, log)
 	if err != nil {
 		stopAll()
 		return err
@@ -205,7 +218,23 @@ func Run(ctx context.Context, cfg Config) error {
 
 	// Serve blocks, so it runs in a goroutine; its result arrives on errc.
 	errc := make(chan error, 1)
-	go func() { errc <- srv.Serve(ln) }()
+	go func() {
+		if tlsCfg != nil {
+			errc <- srv.ServeTLS(ln, "", "") // certificates come from TLSConfig
+		} else {
+			errc <- srv.Serve(ln)
+		}
+	}()
+	if tlsCfg != nil && cfg.TLS.HTTPListen != "" {
+		plain := &http.Server{Addr: cfg.TLS.HTTPListen, Handler: httpHandler, ReadHeaderTimeout: 10 * time.Second}
+		go func() {
+			if err := plain.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Warn("http (redirect) listener", "addr", cfg.TLS.HTTPListen, "err", err)
+			}
+		}()
+		defer plain.Close()
+		log.Info("http listener redirects to https", "addr", cfg.TLS.HTTPListen)
+	}
 
 	select {
 	case err := <-errc:
@@ -228,9 +257,12 @@ func Run(ctx context.Context, cfg Config) error {
 }
 
 // securityHeaders adds conservative headers to every response.
-func securityHeaders(next http.Handler) http.Handler {
+func securityHeaders(next http.Handler, https bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
+		if https {
+			h.Set("Strict-Transport-Security", "max-age=31536000") // browsers keep using HTTPS
+		}
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "same-origin")
@@ -269,12 +301,16 @@ func withGRPC(g *grpc.Server, next http.Handler) http.Handler {
 type closer interface{ Close() error }
 
 // startOTLP opens the dedicated OTLP ports (4317 gRPC, 4318 HTTP).
-func startOTLP(cfg Config, r *otlp.Receiver, g *grpc.Server, log *slog.Logger) ([]closer, error) {
+func startOTLP(cfg Config, r *otlp.Receiver, g *grpc.Server, tlsCfg *tls.Config, log *slog.Logger) ([]closer, error) {
 	var out []closer
 	if cfg.OTLPGRPCListen != "" {
 		ln, err := net.Listen("tcp", cfg.OTLPGRPCListen)
 		if err != nil {
 			return nil, fmt.Errorf("otlp grpc listener: %w", err)
+		}
+		if tlsCfg != nil {
+			// The TLS listener decrypts; gRPC then reads plain HTTP/2 frames.
+			ln = tls.NewListener(ln, tlsCfg)
 		}
 		go g.Serve(ln) // stopped by grpcServer.Stop() on shutdown
 		log.Info("otlp grpc listening", "addr", ln.Addr().String())
@@ -290,7 +326,13 @@ func startOTLP(cfg Config, r *otlp.Receiver, g *grpc.Server, log *slog.Logger) (
 		hs.Protocols = new(http.Protocols)
 		hs.Protocols.SetHTTP1(true)
 		hs.Protocols.SetUnencryptedHTTP2(true)
-		go hs.Serve(ln)
+		if tlsCfg != nil {
+			hs.TLSConfig = tlsCfg
+			hs.Protocols.SetHTTP2(true)
+			go hs.ServeTLS(ln, "", "")
+		} else {
+			go hs.Serve(ln)
+		}
 		out = append(out, hs)
 		log.Info("otlp http listening", "addr", ln.Addr().String())
 	}

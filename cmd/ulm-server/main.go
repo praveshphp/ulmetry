@@ -123,6 +123,11 @@ func cmdServe(args []string) error {
 	backupDir := fs.String("backup-dir", os.Getenv("ULM_BACKUP_DIR"), "folder for backups; empty disables them (env ULM_BACKUP_DIR)")
 	backupEvery := fs.Duration("backup-every", 24*time.Hour, "time between scheduled backups when -backup-dir is set (0 = only on request)")
 	backupKeep := fs.Int("backup-keep", 7, "number of backups to keep")
+	tlsDomains := fs.String("tls-domains", os.Getenv("ULM_TLS_DOMAINS"), "comma-separated names for automatic Let's Encrypt certificates, e.g. app.example.com,ingest.example.com (env ULM_TLS_DOMAINS)")
+	tlsEmail := fs.String("tls-email", os.Getenv("ULM_TLS_EMAIL"), "contact email for Let's Encrypt (optional; env ULM_TLS_EMAIL)")
+	tlsCert := fs.String("tls-cert", os.Getenv("ULM_TLS_CERT"), "certificate file (PEM) to serve HTTPS with your own certificate (env ULM_TLS_CERT)")
+	tlsKey := fs.String("tls-key", os.Getenv("ULM_TLS_KEY"), "private key file (PEM) for -tls-cert (env ULM_TLS_KEY)")
+	httpListen := fs.String("http-listen", ":80", "with TLS: plain-HTTP port for certificate challenges and redirects to HTTPS (empty = off)")
 	debug := fs.Bool("debug", false, "debug logging")
 	fs.Parse(args)
 
@@ -148,6 +153,7 @@ func cmdServe(args []string) error {
 		PublicURL: *publicURL, SMTP: smtpCfg, BlockPrivateTargets: *blockPrivate, Log: log,
 		TraceRetention: *traceRetention, TraceSampleRate: *sampleRate, OTLPGRPCListen: *otlpGRPC, OTLPHTTPListen: *otlpHTTP,
 		BackupDir: *backupDir, BackupEvery: *backupEvery, BackupKeep: *backupKeep,
+		TLS: server.TLSOptions{Domains: splitList(*tlsDomains), Email: *tlsEmail, CertFile: *tlsCert, KeyFile: *tlsKey, HTTPListen: *httpListen},
 	})
 }
 
@@ -300,6 +306,17 @@ func slugify(s string) string {
 	out := strings.Trim(b.String(), "-")
 	if out == "" {
 		out = "org"
+	}
+	return out
+}
+
+// splitList splits a comma-separated flag value, dropping empty items.
+func splitList(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
 	}
 	return out
 }
