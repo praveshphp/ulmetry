@@ -61,3 +61,22 @@ func TestApplyRemoteReplacesLists(t *testing.T) {
 		t.Errorf("checks = %+v, want only c", cfg.Checks)
 	}
 }
+
+func TestApplyRemoteReplacesWholeSection(t *testing.T) {
+	cfg := Defaults()
+	cfg.Server, cfg.APIKey = "https://s", "k"
+	// Local: log files and an APM ignore list.
+	if err := ApplyRemote(&cfg, "logs:\n  files:\n    - path: /var/log/a.log\n      service: a\napm:\n  ignore: [/health]\n"); err != nil {
+		t.Fatal(err)
+	}
+	// Remote sets only logs.docker: the local file list must not survive.
+	if err := ApplyRemote(&cfg, "logs:\n  docker:\n    enabled: false\n"); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Logs.Files) != 0 {
+		t.Errorf("local log files leaked into the remote logs section: %+v", cfg.Logs.Files)
+	}
+	if len(cfg.APM.Ignore) != 1 {
+		t.Errorf("untouched apm section changed: %+v", cfg.APM)
+	}
+}

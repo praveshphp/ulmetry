@@ -41,9 +41,20 @@ func ApplyRemote(cfg *Config, docs ...string) error {
 		if err := yaml.Unmarshal([]byte(doc), &top); err != nil {
 			return fmt.Errorf("remote config: %w", err)
 		}
+		def := Defaults()
 		for k := range top {
 			if !remoteKeys[k] {
 				return fmt.Errorf("remote config: %q can't be set from the server (allowed: %s)", k, strings.Join(RemoteKeys(), ", "))
+			}
+			// A section given replaces the local one entirely: reset it to
+			// its default first, so no local field leaks into it.
+			switch k {
+			case "logs":
+				cfg.Logs = def.Logs
+			case "apm":
+				cfg.APM = def.APM
+			case "checks":
+				cfg.Checks = def.Checks
 			}
 		}
 		dec := yaml.NewDecoder(strings.NewReader(doc))

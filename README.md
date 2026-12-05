@@ -11,7 +11,7 @@ make web            # build the dashboard (web/dist, embedded in the server)
 make build          # bin/ulm-server.exe + bin/ulm-agent-linux-amd64
 
 # First run only: create your org, a login and an ingest key
-.inLm-server.exe init -data ./data -email you@example.com
+.\bin\ulm-server.exe init -data ./data -email you@example.com
 
 make run-server     # dashboard + API + ingest on http://localhost:8080
 ```
@@ -131,7 +131,7 @@ Channel secrets (bot tokens, webhook URLs) are encrypted with `ULM_SECRET_KEY`, 
 
 See [docs/install.md](docs/install.md). In short:
 
-- **HTTPS:** `-tls-domains app.example.com,ingest.example.com` gets Let's Encrypt certificates automatically (ports 443 and 80), or use `-tls-cert`/`-tls-key` with your own. Or keep the server on `127.0.0.1:8080` behind a reverse proxy.
+- **HTTPS:** `-tls-domains app.example.com,ingest.example.com` gets Let's Encrypt certificates automatically; add `-listen :443` (the default is :8080; port 80 answers certificate challenges and redirects, see `-http-listen`). Or use `-tls-cert`/`-tls-key` with your own certificate. Or keep the server on `127.0.0.1:8080` behind a reverse proxy.
 - **Agents:** a release build of the server hands out its own installer: `curl -sSL https://<server>/install.sh | sudo sh -s ulm_YOUR_KEY` sets up a locked-down systemd service. Docker images and a `docker-compose.yml` are included.
 - **Backups:** `-backup-dir /var/backups/ulmetry` takes a daily online backup of everything (`-backup-every`, `-backup-keep`), also on demand from the **Server** page. Restore with `ulm-server restore -in <file> -data <new folder>`. See [docs/operations.md](docs/operations.md).
 - **Server page** (server admin only): the server's own memory, ingest rates, storage per organisation, rollup progress, backups and the Go profiler (`/debug/pprof/`).
