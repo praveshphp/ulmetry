@@ -101,7 +101,36 @@ function Meter({ label, value }) {
   );
 }
 
+// NoHosts: an org without servers may still monitor websites (uptime
+// only) or apps (traces, WordPress). Their home is then that page instead
+// of an empty host list; with nothing at all, onboarding.
 function NoHosts() {
+  const [state, setState] = useState('checking');
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      try {
+        const [c, s] = await Promise.all([api.checks(), api.apmServices('24h')]);
+        if (!live) return;
+        if (c.checks.length > 0 && !s.services?.length) { history.replaceState(null, '', '/uptime'); dispatchEvent(new Event('navigate')); return; }
+        if (s.services?.length > 0 && !c.checks.length) { history.replaceState(null, '', '/apm'); dispatchEvent(new Event('navigate')); return; }
+        setState(c.checks.length || s.services?.length ? 'some' : 'empty');
+      } catch {
+        if (live) setState('empty');
+      }
+    })();
+    return () => { live = false; };
+  }, []);
+  if (state === 'checking') return null;
+  if (state === 'empty') {
+    return (
+      <div class="card empty help">
+        <p><b>Nothing is being monitored yet.</b></p>
+        <p class="muted">Servers, apps, a WordPress site or just a website: pick one and follow three short steps.</p>
+        <p><Link class="btn primary" href="/welcome">Get started</Link></p>
+      </div>
+    );
+  }
   return (
     <div class="card empty help">
       <p><b>No hosts are reporting yet.</b></p>

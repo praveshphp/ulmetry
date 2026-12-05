@@ -133,7 +133,18 @@ function SuspendButton({ onSuspend }) {
 // ---- Plans ----
 
 const GB = 1024 ** 3;
-const emptyPlan = { id: 0, name: '', max_hosts: 0, samples_per_sec: 0, log_bytes_per_day: 0, spans_per_day: 0, max_checks: 0, min_check_seconds: 0, trial_days: 0, default: false };
+const emptyPlan = {
+  id: 0, name: '', max_hosts: 0, samples_per_sec: 0, log_bytes_per_day: 0, spans_per_day: 0, max_checks: 0, min_check_seconds: 0, trial_days: 0, default: false,
+  currency: 'usd', price_monthly: 0, price_per_host: 0, included_hosts: 0, price_per_log_gb: 0, included_log_gb: 0, price_per_million_spans: 0, included_million_spans: 0,
+};
+const PRICE_FIELDS = ['price_monthly', 'price_per_host', 'price_per_log_gb', 'price_per_million_spans'];
+const money = (cents, cur = 'usd') => (cents / 100).toLocaleString(undefined, { style: 'currency', currency: cur.toUpperCase() });
+const priceSummary = (p) => [
+  p.price_monthly && `${money(p.price_monthly, p.currency)}/mo`,
+  p.price_per_host && `${money(p.price_per_host, p.currency)}/host`,
+  p.price_per_log_gb && `${money(p.price_per_log_gb, p.currency)}/GB`,
+  p.price_per_million_spans && `${money(p.price_per_million_spans, p.currency)}/M spans`,
+].filter(Boolean).join(' + ') || 'Free';
 const unlimited = (v, fmt = (x) => x.toLocaleString()) => (v ? fmt(v) : '∞');
 
 function Plans({ onUnauthorized }) {
@@ -152,7 +163,7 @@ function Plans({ onUnauthorized }) {
         <div class="panel-head"><h2>Plans</h2><button class="btn primary" onClick={() => setEdit({ ...emptyPlan })}>New plan</button></div>
         {plans.length === 0 ? <p class="muted">No plans yet: every organisation runs without limits. Create one and make it the default to apply limits to new and existing organisations.</p> : (
           <table class="data-table">
-            <thead><tr><th>Plan</th><th class="r">Hosts</th><th class="r">Samples/s</th><th class="r">Logs/day</th><th class="r">Spans/day</th><th class="r">Checks</th><th class="r">Min interval</th><th class="r">Trial</th><th class="r">Orgs</th><th /></tr></thead>
+            <thead><tr><th>Plan</th><th class="r">Hosts</th><th class="r">Samples/s</th><th class="r">Logs/day</th><th class="r">Spans/day</th><th class="r">Checks</th><th class="r">Min interval</th><th class="r">Trial</th><th>Price</th><th class="r">Orgs</th><th /></tr></thead>
             <tbody>
               {plans.map((p) => (
                 <tr>
@@ -164,6 +175,7 @@ function Plans({ onUnauthorized }) {
                   <td class="r num">{unlimited(p.max_checks)}</td>
                   <td class="r num">{p.min_check_seconds ? `${p.min_check_seconds} s` : '–'}</td>
                   <td class="r num">{p.trial_days ? `${p.trial_days} d` : '–'}</td>
+                  <td class="small">{priceSummary(p)}</td>
                   <td class="r num">{p.orgs}</td>
                   <td class="r">
                     <button class="btn ghost" onClick={() => setEdit({ ...p })}>Edit</button>
@@ -177,20 +189,26 @@ function Plans({ onUnauthorized }) {
         )}
       </div>
       {edit && <PlanEditor plan={edit} onCancel={() => setEdit(null)}
-        onSave={(p) => act(async () => { await api.superSavePlan(p); setEdit(null); }, `${p.name} saved.`)} />}
+        onSave={(p) => act(async () => { const r = await api.superSavePlan(p); setEdit(null); return r; }, (r) => r?.warning || `${p.name} saved.`)} />}
     </>
   );
 }
 
 function PlanEditor({ plan, onSave, onCancel }) {
-  const [p, setP] = useState({ ...plan, log_gb: plan.log_bytes_per_day ? +(plan.log_bytes_per_day / GB).toFixed(3) : 0 });
+  // Prices are edited in currency units (19.00) and stored in cents.
+  const [p, setP] = useState(() => {
+    const start = { ...emptyPlan, ...plan, log_gb: plan.log_bytes_per_day ? +(plan.log_bytes_per_day / GB).toFixed(3) : 0 };
+    PRICE_FIELDS.forEach((k) => { start[k] = (start[k] || 0) / 100; });
+    return start;
+  });
   const num = (k) => (e) => setP({ ...p, [k]: e.target.value === '' ? 0 : Number(e.target.value) });
   const field = (k, label, hint, step = 1) => (
     <label>{label}<input type="number" min="0" step={step} value={p[k]} onInput={num(k)} />{hint && <span class="field-hint">{hint}</span>}</label>
   );
   const submit = (e) => {
     e.preventDefault();
-    const { log_gb, orgs, ...rest } = p;
+    const { log_gb, orgs, warning, ...rest } = p;
+    PRICE_FIELDS.forEach((k) => { rest[k] = Math.round((rest[k] || 0) * 100); });
     onSave({ ...rest, log_bytes_per_day: Math.round(log_gb * GB) });
   };
   return (
@@ -207,6 +225,18 @@ function PlanEditor({ plan, onSave, onCancel }) {
         {field('min_check_seconds', 'Shortest check interval (s)')}
         {field('trial_days', 'Trial days', 'new orgs on this plan; data stops when it ends')}
       </div>
+      <h3>Prices <span class="muted small">(all 0 = a free plan; with a price, owners can buy it under Settings → Billing)</span></h3>
+      <div class="form-grid">
+        <label>Currency<input maxLength={3} value={p.currency} onInput={(e) => setP({ ...p, currency: e.target.value.toLowerCase() })} /><span class="field-hint">usd, eur, inr…</span></label>
+        {field('price_monthly', 'Monthly fee', '', 0.01)}
+        {field('price_per_host', 'Per host per month', '', 0.01)}
+        {field('included_hosts', 'Hosts included')}
+        {field('price_per_log_gb', 'Per GB of logs', '', 0.01)}
+        {field('included_log_gb', 'Log GB included per month')}
+        {field('price_per_million_spans', 'Per million spans', '', 0.01)}
+        {field('included_million_spans', 'Million spans included per month')}
+      </div>
+      {plan.id > 0 && <p class="muted small">Changing a price creates new Stripe prices; existing subscriptions keep their old price until they subscribe again.</p>}
       <div class="check-row"><input id="pdef" type="checkbox" checked={p.default} onChange={(e) => setP({ ...p, default: e.target.checked })} /><label for="pdef">Default plan (new organisations, and those without a plan)</label></div>
       <div class="form-actions"><button class="btn primary" type="submit">Save plan</button><button class="btn ghost" type="button" onClick={onCancel}>Cancel</button></div>
     </form>

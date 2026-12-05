@@ -19,7 +19,7 @@ BIN      := bin
 DATA     ?= ./data
 WSL_DISTRO ?= Ubuntu
 
-.PHONY: build build-server build-agent test bench run-server run-agent web proto release clean tidy tracegen
+.PHONY: build build-server build-agent test bench run-server run-agent web proto release clean tidy tracegen stripefake wp-test
 
 ## build: server for this OS + Linux agent (amd64)
 build: build-server build-agent
@@ -41,6 +41,17 @@ RPS ?= 20
 DURATION ?= 1m
 tracegen:
 	go run ./tools/tracegen -endpoint $(OTLP) -key $(KEY) -rps $(RPS) -duration $(DURATION)
+
+## stripefake: a local stand-in for Stripe (billing without an account); see tools/stripefake
+WEBHOOK ?= http://127.0.0.1:8080/api/v1/billing/webhook
+stripefake:
+	go run ./tools/stripefake -listen 127.0.0.1:12111 -webhook $(WEBHOOK) -secret whsec_dev
+
+## wp-test: test the WordPress plugin core against a running server: make wp-test KEY=ulm_... (needs php with curl)
+PHP ?= php
+SERVER ?= http://127.0.0.1:8080
+wp-test:
+	ULMETRY_KEY=$(KEY) $(PHP) wordpress/test/run.php $(SERVER)
 
 ## bench: hot-path benchmarks with allocation counts
 bench:

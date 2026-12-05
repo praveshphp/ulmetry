@@ -189,6 +189,54 @@ function StatusPageSettings() {
         <Text label="Page title" value={p.title} onInput={(v) => setP({ ...p, title: v })} placeholder="Service status" onBlur={() => save({})} />
       </div>
       {msg && <span class="muted small">{msg}</span>}
+      {p.shared_url && p.enabled && <p class="small">Also at <a href={p.shared_url} target="_blank" rel="noopener">{p.shared_url} ↗</a></p>}
+      {p.custom && <CustomDomain info={p.custom} onChange={(custom) => setP({ ...p, custom })} />}
+    </div>
+  );
+}
+
+// CustomDomain puts the status page on the org's own name, e.g.
+// status.example.com, verified by a DNS record.
+function CustomDomain({ info, onChange }) {
+  const [domain, setDomain] = useState(info.domain || '');
+  const [msg, setMsg] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const run = async (fn, ok) => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      onChange(await fn());
+      if (ok) setMsg({ kind: 'good', text: ok });
+    } catch (e) {
+      setMsg({ kind: 'critical', text: e.message });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div class="custom-domain">
+      <h3>Your own domain</h3>
+      <form class="inline-form" onSubmit={(e) => { e.preventDefault(); run(() => api.setStatusDomain(domain), domain ? 'Saved. Now add the DNS record below.' : 'Removed.'); }}>
+        <input class="input" placeholder="status.example.com" value={domain} onInput={(e) => setDomain(e.target.value)} aria-label="Status page domain" />
+        <button class="btn" type="submit" disabled={busy || domain === (info.domain || '')}>{domain || !info.domain ? 'Save' : 'Remove'}</button>
+      </form>
+      {info.domain && (info.verified ? (
+        <p><Badge kind="good">Verified</Badge> Your status page is at <a href={info.url} target="_blank" rel="noopener">{info.url} ↗</a>. The certificate is issued automatically on the first visit.</p>
+      ) : (
+        <div class="dns-help">
+          <p>Add <b>one</b> of these DNS records at your DNS provider, then press Verify:</p>
+          <table class="data-table">
+            <thead><tr><th>Type</th><th>Name</th><th>Value</th></tr></thead>
+            <tbody>
+              {info.cname_target && <tr><td>CNAME</td><td class="mono">{info.domain}</td><td class="mono">{info.cname_target}</td></tr>}
+              <tr><td>TXT</td><td class="mono">{info.txt_name}</td><td class="mono">{info.txt_value}</td></tr>
+            </tbody>
+          </table>
+          {!info.cname_target && <p class="muted small">The TXT record proves the domain is yours; point the domain at this server yourself (A record or reverse proxy).</p>}
+          <button class="btn primary" disabled={busy} onClick={() => run(() => api.verifyStatusDomain(), 'Verified.')}>{busy ? 'Checking…' : 'Verify'}</button>
+        </div>
+      ))}
+      {msg && <div class={`callout `} role="status">{msg.text}</div>}
     </div>
   );
 }

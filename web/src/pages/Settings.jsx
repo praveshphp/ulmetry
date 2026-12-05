@@ -12,7 +12,7 @@ const roleLabel = Object.fromEntries(ROLES);
 
 export function Settings({ me, tab = 'org', onMe, onUnauthorized }) {
   const canWrite = me.user.role === 'owner' || me.user.role === 'admin';
-  const tabs = [['org', 'Organisation'], ['members', 'Members'], ...(canWrite ? [['keys', 'API keys']] : []), ['account', 'My account']];
+  const tabs = [['org', 'Organisation'], ['members', 'Members'], ...(canWrite ? [['keys', 'API keys']] : []), ['billing', 'Billing'], ['account', 'My account']];
   const noOrg = !me.org;
   return (
     <>
@@ -26,6 +26,7 @@ export function Settings({ me, tab = 'org', onMe, onUnauthorized }) {
       {tab === 'org' && !noOrg && <OrgTab me={me} onMe={onMe} onUnauthorized={onUnauthorized} />}
       {tab === 'members' && !noOrg && <MembersTab me={me} canWrite={canWrite} onUnauthorized={onUnauthorized} />}
       {tab === 'keys' && canWrite && <KeysTab onUnauthorized={onUnauthorized} />}
+      {tab === 'billing' && !noOrg && <BillingTab me={me} onUnauthorized={onUnauthorized} />}
       {tab === 'account' && <AccountTab me={me} onMe={onMe} />}
     </>
   );
@@ -167,7 +168,7 @@ function NewOrg({ onMe }) {
     try {
       onMe(await api.createOrg(name));
       setName('');
-      navigate('/setup');
+      navigate('/welcome');
     } catch (err) {
       setError(err.message);
     }
@@ -487,5 +488,115 @@ function TwoFactor({ me, onMe }) {
       )}
       {error && <div class="error" role="alert">{error}</div>}
     </div>
+  );
+}
+
+// ---- Billing ----
+
+const money = (cents, currency = 'usd') =>
+  (cents / 100).toLocaleString(undefined, { style: 'currency', currency: currency.toUpperCase() });
+
+// planPrice describes a plan's price in one line.
+function planPrice(p) {
+  const parts = [];
+  if (p.price_monthly) parts.push(`${money(p.price_monthly, p.currency)}/month`);
+  if (p.price_per_host) parts.push(`${money(p.price_per_host, p.currency)} per host${p.included_hosts ? ` after ${p.included_hosts}` : ''}`);
+  if (p.price_per_log_gb) parts.push(`${money(p.price_per_log_gb, p.currency)} per GB of logs${p.included_log_gb ? ` after ${p.included_log_gb} GB` : ''}`);
+  if (p.price_per_million_spans) parts.push(`${money(p.price_per_million_spans, p.currency)} per million spans${p.included_million_spans ? ` after ${p.included_million_spans} M` : ''}`);
+  return parts.length ? parts.join(' · ') : 'Free';
+}
+
+function planLimits(p) {
+  const l = [];
+  l.push(p.max_hosts ? `${p.max_hosts} host${p.max_hosts === 1 ? '' : 's'}` : 'unlimited hosts');
+  if (p.log_bytes_per_day) l.push(`${fmtBytes(p.log_bytes_per_day)} logs/day`);
+  if (p.spans_per_day) l.push(`${p.spans_per_day.toLocaleString()} spans/day`);
+  l.push(p.max_checks ? `${p.max_checks} uptime checks` : 'unlimited checks');
+  if (p.trial_days) l.push(`${p.trial_days}-day trial`);
+  return l.join(' · ');
+}
+
+function BillingTab({ me, onUnauthorized }) {
+  const [b, error, reload] = useLoad(api.billing, onUnauthorized);
+  const [msg, setMsg] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const returned = new URLSearchParams(location.search).get('checkout') === 'done';
+  // After Checkout, Stripe tells the server by webhook; poll briefly.
+  useEffect(() => {
+    if (!returned) return;
+    const t = setInterval(reload, 3000);
+    const stop = setTimeout(() => clearInterval(t), 30000);
+    return () => { clearInterval(t); clearTimeout(stop); };
+  }, []);
+  if (!b) return error ? <div class="card empty">{error}</div> : <div class="muted">Loading…</div>;
+  const go = async (fn) => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      location.assign((await fn()).url); // Stripe's pages
+    } catch (e) {
+      setMsg(e.message);
+      setBusy(false);
+    }
+  };
+  const p = b.plan || {};
+  const cur = p.currency || 'usd';
+  return (
+    <>
+      {returned && !b.has_subscription && <div class="callout good" role="status">Thanks! Your plan changes as soon as Stripe confirms the payment (usually a few seconds).</div>}
+      {returned && b.has_subscription && <div class="callout good" role="status">Your subscription is active.</div>}
+      {b.status === 'past_due' && (
+        <div class="callout critical" role="alert">
+          A payment failed. Update your card {b.grace_ends && <>before <b>{fmtDateTime(b.grace_ends)}</b></>}, or data stops being accepted.
+        </div>
+      )}
+      {msg && <div class="callout critical" role="alert">{msg}</div>}
+      <div class="card editor">
+        <h2>Current plan <span class="tag">{p.name || 'No plan (no limits)'}</span></h2>
+        {p.id ? <p>{planPrice(p)}<br /><span class="muted small">{planLimits(p)}</span></p> : <p class="muted">This server has no plans set up.</p>}
+        {b.has_customer && b.can_manage && b.enabled && (
+          <button class="btn" disabled={busy} onClick={() => go(api.billingPortal)}>Manage billing (card, invoices, cancel)</button>
+        )}
+      </div>
+
+      {b.estimate.lines.length > 0 && (
+        <div class="card table-card">
+          <h2>This month so far ({b.month})</h2>
+          <table class="data-table">
+            <tbody>
+              {b.estimate.lines.map((l) => <tr><td>{l.label}</td><td class="r num">{money(l.amount, cur)}</td></tr>)}
+              <tr><td><b>Estimated total</b></td><td class="r num"><b>{money(b.estimate.total, cur)}</b></td></tr>
+            </tbody>
+          </table>
+          <p class="muted small">Based on {b.usage.hosts} active host{b.usage.hosts === 1 ? '' : 's'}, {fmtBytes(b.usage.log_bytes)} of logs and {b.usage.spans.toLocaleString()} spans so far. Stripe's invoice is the final amount.</p>
+        </div>
+      )}
+
+      {b.plans.length > 1 && (
+        <div class="card editor">
+          <h2>Plans</h2>
+          {!b.enabled && <p class="muted">Online payment isn't set up on this server: ask the administrator to change your plan.</p>}
+          <div class="plan-grid">
+            {b.plans.map((pl) => {
+              const paid = !!(pl.price_monthly || pl.price_per_host || pl.price_per_log_gb || pl.price_per_million_spans);
+              return (
+                <div class={`plan-card ${pl.current ? 'current' : ''}`}>
+                  <h3>{pl.name}{pl.current && <span class="tag">current</span>}</h3>
+                  <p class="plan-price">{planPrice(pl)}</p>
+                  <p class="muted small">{planLimits(pl)}</p>
+                  {!pl.current && paid && b.enabled && b.can_manage && !b.has_subscription && (
+                    <button class="btn primary" disabled={busy} onClick={() => go(() => api.checkout(pl.id))}>Choose {pl.name}</button>
+                  )}
+                  {!pl.current && !paid && b.has_subscription && b.can_manage && (
+                    <p class="muted small">To move here, cancel under Manage billing.</p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          {!b.can_manage && <p class="muted small">Only owners can change the plan.</p>}
+        </div>
+      )}
+    </>
   );
 }

@@ -311,11 +311,11 @@ func (s *Service) ReportUsage(ctx context.Context, day time.Time) error {
 	if !s.Enabled() {
 		return nil
 	}
-	m, err := s.meters(ctx)
-	if err != nil {
-		return err
-	}
 	orgs, err := s.Store.SubscribedOrgs(ctx)
+	if err != nil || len(orgs) == 0 {
+		return err // nobody to bill: don't touch Stripe at all
+	}
+	m, err := s.meters(ctx)
 	if err != nil {
 		return err
 	}

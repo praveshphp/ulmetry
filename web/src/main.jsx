@@ -15,6 +15,7 @@ import { Dashboards } from './pages/Dashboards.jsx';
 import { Admin } from './pages/Admin.jsx';
 import { Settings } from './pages/Settings.jsx';
 import { Setup } from './pages/Setup.jsx';
+import { Welcome } from './pages/Welcome.jsx';
 import { Trace } from './pages/Trace.jsx';
 import { Link, navigate, usePath } from './router.jsx';
 import './styles.css';
@@ -62,6 +63,11 @@ function App() {
   const loggedOut = () => setMe(null);
   const onLogin = (m) => { setMe(m); if (path === '/login' || PUBLIC[path]) navigate('/'); };
 
+  // On a status page's own domain the server marks the page with the
+  // org slug: show only that status page.
+  const statusMeta = document.querySelector('meta[name="ulm-status"]')?.content;
+  if (statusMeta) return <StatusPublic slug={statusMeta} />;
+
   // The public status page needs no login and has no app chrome.
   const statusMatch = path.match(/^\/status\/([a-z0-9-]+)$/i);
   if (statusMatch) return <StatusPublic slug={statusMatch[1]} />;
@@ -78,7 +84,7 @@ function App() {
   const apmMatch = path.match(/^\/apm(?:\/(.+))?$/);
   const traceMatch = path.match(/^\/traces\/([0-9a-fA-F]{32})$/);
   const dashMatch = path.match(/^\/dashboards(?:\/(\d+))?$/);
-  const settingsMatch = path.match(/^\/settings(?:\/(members|keys|account))?$/);
+  const settingsMatch = path.match(/^\/settings(?:\/(members|keys|billing|account))?$/);
   const adminMatch = path.match(/^\/admin(?:\/(plans|users|server))?$/);
   // Without an org (removed from it), or while the org demands 2FA the
   // user hasn't set up, only the account page works.
@@ -90,6 +96,7 @@ function App() {
   else if (section === 'admin' && me.user.super_admin) page = <Admin me={me} tab={path === '/server' ? 'server' : adminMatch?.[1] || 'orgs'} onUnauthorized={loggedOut} />;
   else if (traceMatch) page = <Trace id={traceMatch[1]} />;
   else if (dashMatch) page = <Dashboards id={dashMatch[1]} theme={theme} onUnauthorized={loggedOut} />;
+  else if (path === '/welcome') page = <Welcome me={me} />;
   else if (section === 'setup') page = <Setup me={me} />;
   else if (hostMatch) page = <Host id={hostMatch[1]} theme={theme} onUnauthorized={loggedOut} />;
   else if (checkMatch) page = <CheckDetail id={checkMatch[1]} theme={theme} onUnauthorized={loggedOut} />;

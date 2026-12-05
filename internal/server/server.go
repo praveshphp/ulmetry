@@ -40,6 +40,7 @@ import (
 	"github.com/praveshphp/ulmetry/internal/uptime"
 	"github.com/praveshphp/ulmetry/internal/version"
 	"github.com/praveshphp/ulmetry/web"
+	"github.com/praveshphp/ulmetry/wordpress"
 )
 
 // Config is the server configuration (from flags / env in cmd/ulm-server).
@@ -204,6 +205,7 @@ func Run(ctx context.Context, cfg Config) error {
 		Log: log, SecureCookies: cfg.SecureCookies,
 	}).Register(mux)
 	agentdist.New(ingestURL(cfg), version.Version).Register(mux) // /install.sh and agent downloads
+	wordpress.Register(mux)                                      // /download/ulmetry-wordpress.zip
 	mux.Handle("/", web.Handler())
 
 	srv := &http.Server{

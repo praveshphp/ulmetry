@@ -143,7 +143,7 @@ func seedSaaSPlans(ctx context.Context, cfg Config, store *sqlstore.Store) error
 		return err
 	}
 	free := sqlstore.Plan{Name: "Free", Default: true, MaxHosts: 1, SamplesPerSec: 100,
-		LogBytesPerDay: 100 << 20, SpansPerDay: 100_000, MaxChecks: 5, MinCheckSeconds: 60}
+		LogBytesPerDay: 100_000_000, SpansPerDay: 100_000, MaxChecks: 5, MinCheckSeconds: 60}
 	paid := sqlstore.Plan{Name: "Paid", Currency: "usd",
 		PriceMonthly: 1900, PricePerHost: 500, IncludedHosts: 3,
 		PricePerLogGB: 50, IncludedLogGB: 10, PricePerMillionSpans: 20, IncludedMillionSpans: 5}

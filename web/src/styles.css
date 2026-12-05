@@ -449,3 +449,23 @@ tr.selected td { background: var(--surface-2); }
 pre.wrap { white-space: pre-wrap; word-break: break-all; margin: 0; }
 .confirm .input.inline { max-width: 180px; }
 @media (max-width: 720px) { .usage-row { grid-template-columns: 1fr; gap: 4px; } .usage-row .usage-val { text-align: left; } }
+
+/* Milestone 8: onboarding, billing, custom status domains. */
+.lead { font-size: 15px; margin: 0 0 16px; }
+.choice-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.card.choice { display: flex; flex-direction: column; gap: 6px; text-align: left; padding: 16px; cursor: pointer; color: var(--text); font: inherit; }
+.card.choice b { font-size: 15px; }
+.card.choice:hover { border-color: var(--accent); }
+.card.choice.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.card.choice:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.guide h2 { margin-top: 18px; }
+.guide h2:first-child { margin-top: 0; }
+.plan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.plan-card { border: 1px solid var(--border); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 6px; }
+.plan-card.current { border-color: var(--accent); }
+.plan-card h3 { margin: 0; font-size: 15px; }
+.plan-card .plan-price { margin: 0; font-weight: 600; }
+.plan-card .btn { align-self: flex-start; margin-top: auto; }
+.custom-domain { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); }
+.custom-domain h3 { margin: 0 0 6px; font-size: 14px; }
+.dns-help table { margin: 8px 0 12px; }

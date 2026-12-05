@@ -95,6 +95,11 @@ export const api = {
   testCheck: (c) => request('POST', '/api/v1/checks/test', c),
   statusPage: () => request('GET', '/api/v1/status-page'),
   setStatusPage: (p) => request('PUT', '/api/v1/status-page', p),
+  setStatusDomain: (domain) => request('PUT', '/api/v1/status-page/domain', { domain }),
+  verifyStatusDomain: () => request('POST', '/api/v1/status-page/domain/verify'),
+  billing: () => request('GET', '/api/v1/billing'),
+  checkout: (plan_id) => request('POST', '/api/v1/billing/checkout', { plan_id }),
+  billingPortal: () => request('POST', '/api/v1/billing/portal'),
   publicStatus: (slug) => request('GET', `/api/v1/public/status/${encodeURIComponent(slug)}`),
 
   // APM (request metrics from access logs; traces from milestone 5).

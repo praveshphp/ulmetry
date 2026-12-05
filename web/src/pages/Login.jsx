@@ -105,7 +105,7 @@ export function Signup({ onLogin }) {
   const submit = () => run(async () => {
     const res = await api.signup(form.email, form.password, form.org);
     if (res.verify) setSent(res.email);
-    else { onLogin(res); navigate('/setup'); }
+    else { onLogin(res); navigate('/welcome'); }
   });
   if (sent) {
     return (
