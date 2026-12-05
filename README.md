@@ -1,17 +1,17 @@
 # Ulmetry
 
-A fast, self-hosted monitoring platform: host and container metrics, logs, access-log APM, uptime checks and alerts today; OpenTelemetry traces in the next milestone. Two static Go binaries, with no external database. The design lives in [`docs/PLAN.md`](docs/PLAN.md) and the progress log in [`docs/CHANGELOG.md`](docs/CHANGELOG.md).
+A fast, self-hosted monitoring platform: host and container metrics, logs, APM from access logs and OpenTelemetry traces, uptime checks, alerts and custom dashboards. Two static Go binaries, with no external database. Install and operations: [`docs/install.md`](docs/install.md), [`docs/operations.md`](docs/operations.md); measured performance: [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md); API: [`docs/api.md`](docs/api.md). The design lives in [`docs/PLAN.md`](docs/PLAN.md) and the progress log in [`docs/CHANGELOG.md`](docs/CHANGELOG.md).
 
 ## Quick start (local development on Windows + WSL2)
 
-You need Go, GNU make, Node.js (for the dashboard) and WSL2 Ubuntu (the agent reads Linux `/proc`).
+You need Go, GNU make, Node.js (for the dashboard) and WSL2 Ubuntu (the agent reads Linux `/proc`). The commands below work in PowerShell; run them one per line (Windows PowerShell 5.1 has no `&&`).
 
-```bash
+```powershell
 make web            # build the dashboard (web/dist, embedded in the server)
-make build          # bin/ulm-server(.exe) + bin/ulm-agent-linux-amd64
+make build          # bin/ulm-server.exe + bin/ulm-agent-linux-amd64
 
 # First run only: create your org, a login and an ingest key
-./bin/ulm-server init -data ./data -email you@example.com
+.inLm-server.exe init -data ./data -email you@example.com
 
 make run-server     # dashboard + API + ingest on http://localhost:8080
 ```
@@ -121,6 +121,21 @@ ULM_SMTP_HOST=smtp.example.com ULM_SMTP_PORT=587 ULM_SMTP_USER=… ULM_SMTP_PASS
 
 Channel secrets (bot tokens, webhook URLs) are encrypted with `ULM_SECRET_KEY`, or with `<data>/secret.key`, which is created on first start. Back that file up with the data folder: without it, saved channels can't be decrypted. Ping checks need unprivileged ICMP (`net.ipv4.ping_group_range`, on by default in Ubuntu) or `CAP_NET_RAW`. For a shared or SaaS server, start with `-checks-block-private` so checks can't probe internal addresses.
 
+### Dashboards, long-term history and agent config
+
+- **Dashboards:** build your own from any metric (a query builder, or PromQL), log filter or uptime check: charts, single numbers, log histograms and check lists on a 12-column grid. One time range and host filter apply to every panel. Drag panels or use the buttons to arrange them. Export a dashboard as JSON and import it on another server. “Create Server overview” gives you a ready-made one.
+- **Long-term history:** metrics are kept raw for 15 days, then as 1-minute averages for 90 days and 1-hour averages for a year (`-retention`, `-retention-1m`, `-retention-1h`). Charts pick the right resolution automatically, so a 90-day chart loads as fast as a 1-hour one. Host and uptime pages offer 30d and 90d ranges.
+- **Agent config from the dashboard:** under **Setup → Server agent** (all hosts) or at the bottom of a host page (that host only), write YAML for log files, checks, APM routes and intervals. Agents pick it up within about 10 seconds and restart their collectors without restarting the process. The server URL, key and local paths can never be set this way.
+
+### Running in production
+
+See [docs/install.md](docs/install.md). In short:
+
+- **HTTPS:** `-tls-domains app.example.com,ingest.example.com` gets Let's Encrypt certificates automatically (ports 443 and 80), or use `-tls-cert`/`-tls-key` with your own. Or keep the server on `127.0.0.1:8080` behind a reverse proxy.
+- **Agents:** a release build of the server hands out its own installer: `curl -sSL https://<server>/install.sh | sudo sh -s ulm_YOUR_KEY` sets up a locked-down systemd service. Docker images and a `docker-compose.yml` are included.
+- **Backups:** `-backup-dir /var/backups/ulmetry` takes a daily online backup of everything (`-backup-every`, `-backup-keep`), also on demand from the **Server** page. Restore with `ulm-server restore -in <file> -data <new folder>`. See [docs/operations.md](docs/operations.md).
+- **Server page** (server admin only): the server's own memory, ingest rates, storage per organisation, rollup progress, backups and the Go profiler (`/debug/pprof/`).
+
 ## Commands
 
 | Command | What it does |
@@ -132,17 +147,20 @@ Channel secrets (bot tokens, webhook URLs) are encrypted with `ULM_SECRET_KEY`, 
 | `make web` | Build the dashboard |
 | `make tracegen KEY=ulm_...` | Send demo OpenTelemetry traces to a local server |
 | `make proto` | Regenerate Protobuf code (needs `protoc`, `protoc-gen-go`, `protoc-gen-go-vtproto`) |
-| `make release` | Static Linux amd64 + arm64 binaries in `dist/` |
+| `make release` | Linux amd64 + arm64: servers with the agents built in (for `install.sh`), agents, and tarballs in `dist/` |
+| `go run ./bench/loadgen ...` | Load tests behind [docs/BENCHMARKS.md](docs/BENCHMARKS.md) |
 
-Server CLI: `ulm-server serve | init | key create | key revoke | user create | version` (`-h` on any command lists its flags).
+Server CLI: `ulm-server serve | init | key create | key revoke | user create | backup | restore | version` (`-h` on any command lists its flags; some flags also read an env var, shown there).
 
 ## Running an agent on a real server
+
+With a release build of the server: `curl -sSL https://<server>/install.sh | sudo sh -s ulm_YOUR_KEY`. By hand:
 
 ```bash
 ULM_SERVER=https://ingest.example.com ULM_API_KEY=ulm_... ./ulm-agent-linux-amd64
 ```
 
-You can also put the same settings in `/etc/ulmetry/agent.yaml` (see `deploy/dev/agent.yaml` for every option). The systemd installer comes in a later milestone.
+Settings can also go in `/etc/ulmetry/agent.yaml` (see `deploy/dev/agent.yaml` for every option). Agent env vars: `ULM_SERVER`, `ULM_API_KEY`, `ULM_HOSTNAME`, `ULM_STATE_DIR`, `ULM_PROC_ROOT`, `ULM_SYS_ROOT`.
 
 ## Layout
 
@@ -154,8 +172,11 @@ internal/otlp/, internal/traces/ OTLP receiver (gRPC + HTTP), trace pipeline (re
 internal/store/                 sqlstore (SQLite config DB), metricstore (TSDB per org), logstore, tracestore
 internal/hosts/, internal/auth/ live host registry, API-key + session caches
 internal/query/, internal/api/  PromQL-subset engine, REST API
-internal/server/                wiring, HTTP server, background jobs
+internal/alert/, internal/uptime/ alert rules and notifications, uptime checks
+internal/backup/, internal/agentconf/, internal/agentdist/ backups, remote agent config, installer
+internal/server/                wiring, HTTP(S) server, background jobs
 proto/                          agent ↔ server Protobuf schema, OTLP trace messages
-tools/tracegen/                 demo trace generator (official OpenTelemetry SDK)
+deploy/                         systemd unit, dev configs; Dockerfile + docker-compose.yml at the root
+bench/loadgen/, tools/tracegen/ load generator, demo trace generator
 web/                            Preact + uPlot dashboard
 ```

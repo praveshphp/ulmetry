@@ -2,6 +2,18 @@
 
 One dated line (or short block) per milestone.
 
+- 2026-12-05: **Milestone 6 (Hardening) done.**
+  - **Rollups:** 1-minute (90 d) and 1-hour (1 y) metric rollups, with automatic chart resolution up to 400-day ranges.
+  - **Backups:** online whole-server backups (scheduled, on demand, CLI) and restore.
+  - **Custom dashboards:** query builder, logs and uptime panels, drag to arrange, JSON export/import.
+  - **Remote agent config:** org-wide and per-host YAML edited in the dashboard; agents apply it in-process within about 10 s.
+  - **HTTPS:** Let's Encrypt or your own certificate, with HSTS and an HTTP redirect.
+  - **Deployment:** one-line agent installer served by release builds (agents embedded), hardened systemd units, Dockerfile and docker-compose (written, not yet run).
+  - **Server page:** health, ingest rates, storage per org, backups, admin-only pprof.
+  - **Fixes:** stale local-check results now expire; percent axes pick enough decimals for tiny values; the `docs/m.md` notes file was removed from git history.
+  - **Benchmarks** (docs/BENCHMARKS.md): every plan target met on 2 cores. 1.09 M samples/s and 2.1 M log lines/s over HTTP; 24 h chart p95 2.2 ms; 7-day log search p95 46 ms; server 37 MB RAM with 20 hosts; agent 14.8 MB and 0.2% CPU; about 75 MB disk per host.
+  - **Docs:** install.md, operations.md, api.md. 152 tests.
+
 - 2026-12-05: **Milestone 5 (OpenTelemetry traces) done.** The server receives OTLP traces over gRPC (:4317) and HTTP (:4318, protobuf/JSON/gzip), also on the main port, authenticated by ingest key and tested against the official OTel Go SDK exporters. Every SERVER/root span feeds APM request metrics (`source="trace"`, listed separately from access logs); traces are tail-sampled (all errors, slower than the route's p95, 10% of the rest; 10 s completion window, 64 MB/org cap) and stored 3 days in a new trace store (WAL head, zstd blocks, Pebble index). Trace search/lookup API, waterfall page, Traces lists on APM service and endpoint views (downstream services included), logs ↔ traces links, and a Setup page with PHP/CakePHP, WordPress and Python guides (docs/traces.md). New counter series now start at 0 so `rate()` sees their first requests (fixes the first error on quiet endpoints, access logs too). `tools/tracegen` sends demo traces with the real SDK. Benchmarks: decode+convert ~2.2M spans/s, pipeline ~3.3M spans/s, store ~1.4M spans/s, trace lookup ~3.6 ms among 200k traces. E2E: 1,200 requests over HTTP + gRPC → exact APM rates, all errors kept, 2-service waterfall. 130 tests.
 
 - 2026-12-05: **Milestone 4 (Docker metrics + access-log APM) done.** The agent collects per-container CPU, memory, network/disk rates, restarts, health and state through the Docker API (one-shot stats), turns access-log lines into per-route request counters and latency histograms (URL normalisation, 300-route cap; ~6.6M lines/s), and runs TCP/HTTP checks from the host. New APM page (services → endpoints by total time → status/error/latency charts), containers and local checks on host pages, APM and container alert rules with two new default rules (versioned defaults reach existing orgs); migration 3 rebuilds `alert_rules` without the kind CHECK. E2E: demo access log → APM numbers matching the generator (≈20% 5xx, ≈10% 4xx, p95 ≈ 940 ms), "High error rate" fired after 5 min. 115 tests.

@@ -192,7 +192,7 @@ Time ranges choose their resolution automatically: up to 6 h reads raw data, up 
 
 ## Performance targets
 
-The numbers below are design targets for a 2 vCPU / 4 GB server. They are not measurements yet: milestone 6 benchmarks each one and publishes the results.
+The numbers below are design targets for a 2 vCPU / 4 GB server. Milestone 6 measured each one: see [BENCHMARKS.md](BENCHMARKS.md) (all met).
 
 | Target | Value | How it's met |
 | --- | --- | --- |
@@ -227,7 +227,7 @@ ulmetry/
   internal/query/      metrics (PromQL subset), log search, APM views
   internal/alert/      rule engine, notifiers
   internal/uptime/     checker pool
-  internal/api/        REST + WebSocket handlers, auth
+  internal/api/        REST handlers (live tail over Server-Sent Events), auth
   proto/               agent ↔ server Protobuf schema
   web/                 Preact + uPlot dashboard (embedded at build)
   deploy/              install.sh, systemd units, docker-compose.yml
@@ -291,3 +291,11 @@ ulmetry/
 - Logs ↔ traces (2026-12-05, milestone 5): no extra index — a trace ID is one token in the log blooms, so "logs of this trace" is a text search; log entries with a `trace_id` field link to the trace
 - New counter series start at 0 (2026-12-05, milestone 5): the APM aggregator (agent access logs and server traces alike) sends a brand-new series as 0 on its first flush and the real count from the next one. Without this, `rate()` never sees the first increase of a series, so the first error on a quiet endpoint was invisible. Cost: a new series shows up one flush (10 s) later
 - Trace routes and downstream search (2026-12-05, milestone 5): when a request span has no `http.route`, the pipeline adds the normalised route as `ulm.route`, so trace search by route matches the APM endpoint list. Each trace summary also lists the (service, route) of every request span in it (up to 16), so a downstream service's APM page (e.g. payments → `POST /charge`) finds traces that started in another service. The list is appended to the summary encoding; older summaries decode with an empty list
+- Rollups (2026-12-05, milestone 6): per-org TSDBs `tsdb-1m` and `tsdb-1h`, filled by an hourly job from raw data older than 2 h 10 min (the late-arrival window), in 6 h steps with a saved watermark (`<org>/rollup.json`). Counters (`_total`, `_bucket`, `_sum`, `_count`) keep the bucket's last value; gauges keep the average (no max: spikes are smoothed beyond 6 h, accepted to halve rollup storage). Samples are stamped at bucket end. Queries pick raw ≤ 6 h, 1 m ≤ 7 d, 1 h beyond (or coarser when the range starts before a retention); rollups before the watermark and raw after it are merged, split on a step boundary with select hints clamped per side, and the step is at least two buckets, so no `rate()` window mixes resolutions
+- Backups (2026-12-05, milestone 6): taken inside the running server (stores hold file locks): TSDB snapshots, Pebble checkpoints plus hard-linked segments and copied WALs, SQLite `VACUUM INTO`, staged inside the data folder and packed into one `.tar.zst` with a manifest and the secret key. Off-site copies are left to rclone/rsync for now (S3 upload considered for M7/M9)
+- Server admin (2026-12-05, milestone 6): until M7 adds a super-admin, the owner of the first organisation manages server-wide things (backups, profiling, the Server page)
+- TLS (2026-12-05, milestone 6): built-in autocert (`-tls-domains`, cache in `<data>/certs`) or certificate files reloaded on renewal; port 80 serves ACME challenges and redirects; with TLS the OTLP ports are TLS too and gRPC keeps working on 443 over HTTP/2
+- Agent installer (2026-12-05, milestone 6): release builds embed both Linux agents (build tag `agentdist`); `/install.sh` downloads from the server itself, so nothing else needs hosting. The agent runs as user `ulmetry` with adm/systemd-journal/docker groups when present, under a hardened unit
+- Remote agent config (2026-12-05, milestone 6): org-wide and per-host YAML in SQLite, validated with the agent's own rules; only interval, process_interval, top_processes, logs, apm and checks may be set (never server, key or paths). The version (FNV hash) rides on every metrics response; agents fetch on change and restart their collectors in-process (not the process), and report the applied version
+- Custom dashboards (2026-12-05, milestone 6): JSON layouts in SQLite (the export format), panels timeseries/stat/logs/uptime on a 12-column grid, `$host`/`$window` placeholders, every query validated against the PromQL subset on save. Instead of seeding a default dashboard into every org, the empty state offers a one-click "Server overview" template (no surprise re-creation after deleting it)
+- Windows dev note (2026-12-05, milestone 6): Prometheus preallocates 128 MB head-chunk files per open TSDB on Windows only (a few KB on Linux), so dev data folders look large there
