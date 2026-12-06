@@ -2,6 +2,8 @@
 
 One dated line (or short block) per milestone.
 
+- 2026-12-06: **Illustrated user manual at `/docs`.** 19 pages with 31 screenshots from a demo setup, for super-admins, hosted customers, self-hosted customers and team members, with every command for Linux and Windows: install (Linux, Windows, Docker), production setup behind Nginx/Apache/OpenLiteSpeed, backups, SaaS mode, Stripe, licences, agents, apps (OpenTelemetry, WordPress), every dashboard page, uptime and alerts, a command and settings reference, and troubleshooting. Built into the server (Markdown in `internal/manual`, a small built-in renderer, no new dependency); only super-admins can read it until **Admin → Launch → Public manual** is ticked. Also: **Remove host** on the host page (frees its place in the plan or licence), `make release-windows` (ulm-server.exe with the Linux agents built in, tested), and clearer texts on the Setup page and in the licence trial notice.
+
 - 2026-12-06: **Apache** alongside Nginx and OpenLiteSpeed: access-log APM now reads Apache's `%D` request time (microseconds, also LiteSpeed's), labelled `us=` / `ms=` values, and the common and vhost_combined formats (the virtual host is kept as a field); Apache named on the website, the APM page and in the docs, with a reverse-proxy example in install.md.
 
 - 2026-12-06: **Milestone 10 (Self-hosted licensing) done.**

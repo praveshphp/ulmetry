@@ -78,6 +78,7 @@ Rate limits (`429`): 10 password attempts per account (then one a minute) and 30
 |---|---|
 | `GET /api/v1/hosts` | hosts with live headline values |
 | `GET /api/v1/hosts/{id}` | one host: filesystems, processes, containers, local checks, `agent_config` sync status |
+| `DELETE /api/v1/hosts/{id}` (owners, admins) | remove a host: frees its place in the plan or licence host count; stored data stays until retention; a running agent comes back as a new host |
 | `GET /api/v1/metrics/query_range?query=&start=&end=[&step=]` | PromQL subset (`rate`, `*_over_time`, `sum/avg/max/min/count by`, `histogram_quantile`, …); `$window` expands to the step. Ranges up to 400 days; the resolution (raw, 1 m, 1 h) is chosen automatically. Columnar result: `{start, end, step, series: [{labels, values}]}` |
 | `GET /api/v1/metrics/names` | metric names seen in the last day |
 
@@ -184,7 +185,7 @@ On a self-hosted server (★, 404 in SaaS mode):
 | `POST /api/v1/super/users/{id}/reset-link` | a one-hour password reset link |
 | `DELETE /api/v1/super/users/{id}` | delete a login (not the only owner of an organisation with other members) |
 | `POST /api/v1/super/plans/{id}/trial` | `{trial_days, notice_days, offer?}`: make a free plan a trial; orgs already on it (no trial, no subscription) get one ending after `notice_days` → `{orgs, trial_ends_at}` |
-| `GET/PUT /api/v1/super/settings` | `{default_scrub, trial_offer}`: scrub flags of new organisations, the offer shown during trials |
+| `GET/PUT /api/v1/super/settings` | `{default_scrub, trial_offer, docs_public}`: scrub flags of new organisations, the offer shown during trials, and whether the manual at `/docs` is public |
 | `GET/PUT /api/v1/super/legal/{kind}` | the latest version (or a starter template, `template: true`); `PUT {body}` publishes a new version (refused while the template's draft note is still in it) |
 | `GET/POST /api/v1/super/probes`, `DELETE /api/v1/super/probes/{id}` | uptime probes in other regions: list (`online`, `last_seen`, `version`, this server's `region`); `POST {name}` → `{probe, token}` (token shown once) |
 | `GET /api/v1/admin/server` | version, memory, ingest rates, storage per org, rollup progress, backup status |
