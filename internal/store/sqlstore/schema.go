@@ -317,4 +317,42 @@ ALTER TABLE sessions_new RENAME TO sessions;
 CREATE INDEX sessions_expiry ON sessions(expires_at);
 CREATE INDEX sessions_user ON sessions(user_id);
 `,
+
+	// 10: milestone 10 — self-hosted licences. On app.aivapour.com: the
+	// licences sold or given to organisations, and the self-hosted servers
+	// that check in daily. A key itself is not stored: it is signed again
+	// from the row whenever needed (Ed25519 signatures are deterministic).
+	`
+CREATE TABLE licenses (
+    id                  INTEGER PRIMARY KEY,
+    org_id              INTEGER NOT NULL DEFAULT 0,   -- 0 = issued by hand without an organisation
+    customer            TEXT    NOT NULL,
+    email               TEXT    NOT NULL,
+    kind                TEXT    NOT NULL CHECK (kind IN ('free', 'monthly', 'yearly', 'manual')),
+    hosts               INTEGER NOT NULL,             -- hosts one server may monitor
+    free_hosts          INTEGER NOT NULL DEFAULT 0,   -- of which free (kept when a paid licence was bought)
+    expires_at          INTEGER NOT NULL,
+    status              TEXT    NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'canceled', 'revoked')),
+    stripe_subscription TEXT    NOT NULL DEFAULT '',
+    note                TEXT    NOT NULL DEFAULT '',
+    created_at          INTEGER NOT NULL,
+    updated_at          INTEGER NOT NULL
+);
+CREATE INDEX licenses_org ON licenses(org_id);
+CREATE UNIQUE INDEX licenses_sub ON licenses(stripe_subscription) WHERE stripe_subscription != '';
+
+-- Self-hosted servers seen by the daily check-in. No host names, metrics
+-- or logs: only what is needed to see who runs Ulmetry and how much.
+CREATE TABLE license_installs (
+    install_id TEXT    PRIMARY KEY,
+    license_id INTEGER NOT NULL DEFAULT 0,   -- 0 = no key yet (first 14 days)
+    version    TEXT    NOT NULL DEFAULT '',
+    os         TEXT    NOT NULL DEFAULT '',
+    hosts      INTEGER NOT NULL DEFAULT 0,
+    orgs       INTEGER NOT NULL DEFAULT 0,
+    first_seen INTEGER NOT NULL,
+    last_seen  INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX license_installs_license ON license_installs(license_id);
+`,
 }

@@ -75,6 +75,8 @@ type Config struct {
 	StripeWebhookSecret string        // signing secret of the Stripe webhook endpoint
 	StripeAPI           string        // Stripe API base URL (tests; default https://api.stripe.com)
 	Region              string        // name of this server's own uptime probe region (default "main")
+	LicenseServer       string        // self-hosted: licence check-in server (default https://app.aivapour.com)
+	LicenseSigningKey   string        // base64 private key for signing licence keys (app.aivapour.com; required with SaaS)
 	Log                 *slog.Logger
 }
 
@@ -114,7 +116,25 @@ func Run(ctx context.Context, cfg Config) error {
 	metrics := metricstore.New(cfg.DataDir, metricstore.Options{Retention: cfg.Retention, Retention1m: cfg.Retention1m,
 		Retention1h: cfg.Retention1h, OrgRetention: quotas.MetricRetention}, log)
 	defer metrics.Close()
-	registry.AllowNew = quotas.AllowNewHost
+	guard, issuer, err := setupLicensing(ctx, cfg, store, log)
+	if err != nil {
+		return err
+	}
+	registry.AllowNew = func(orgID int64, count func() int) error {
+		if guard != nil { // self-hosted: the licence covers the whole server
+			total, err := store.CountAllHosts(ctx)
+			if err != nil {
+				return err
+			}
+			if err := guard.AllowNewHost(total); err != nil {
+				return err
+			}
+		}
+		return quotas.AllowNewHost(orgID, count)
+	}
+	if guard != nil {
+		registry.Allowed = guard.HostAllowed
+	}
 	engine := query.NewEngine(metrics, log)
 	// The log manager seals and closes its stores when its Run job ends
 	// (see the background jobs below).
@@ -187,6 +207,7 @@ func Run(ctx context.Context, cfg Config) error {
 	sessions := auth.NewSessionCache(store, time.Minute)
 	// Billing: Stripe Checkout, the customer portal, daily usage, webhooks.
 	billingSvc := &billing.Service{Store: store, WebhookSecret: cfg.StripeWebhookSecret, Log: log,
+		Issuer:  issuer,
 		Changed: func(ctx context.Context) { quotas.Reload(ctx); sessions.Clear() }}
 	if cfg.StripeKey != "" {
 		billingSvc.Client = billing.NewClient(cfg.StripeKey)
@@ -212,6 +233,7 @@ func Run(ctx context.Context, cfg Config) error {
 		DeleteOrgData: func(orgID int64) error {
 			return deleteOrgData(cfg.DataDir, orgID, metrics, logs, traceStore)
 		},
+		Guard: guard, Issuer: issuer,
 		Log: log, SecureCookies: cfg.SecureCookies,
 	}).Register(mux)
 	agentdist.New(ingestURL(cfg), version.Version).Register(mux) // /install.sh and agent downloads
@@ -223,6 +245,7 @@ func Run(ctx context.Context, cfg Config) error {
 		pages, err := site.New(site.Options{
 			Plans: store.ListPlans, SignupOpen: cfg.Signup == api.SignupOpen, PublicURL: cfg.PublicURL,
 			IngestURL: ingestURL(cfg), SessionCookie: api.SessionCookie, Log: log,
+			SelfHost: selfHostOffer(issuer),
 			ValidSession: func(ctx context.Context, token string) bool {
 				_, err := sessions.Lookup(ctx, token) // cached for a minute after a hit
 				return err == nil
@@ -278,6 +301,9 @@ func Run(ctx context.Context, cfg Config) error {
 	start(backups.Run)
 	start(quotas.Run)
 	start(billingSvc.Run)
+	if guard != nil {
+		start(guard.Run) // licence limit refresh and daily check-in
+	}
 	start((&trialReminders{store: store, mail: mail, publicURL: cfg.PublicURL, log: log, now: time.Now}).Run)
 	start(func(ctx context.Context) { stats.Run(ctx.Done(), time.Minute) })
 	// The pipeline gets its own context: on shutdown it must hand its last

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/praveshphp/ulmetry/internal/license"
 	"github.com/praveshphp/ulmetry/internal/store/sqlstore"
 )
 
@@ -31,8 +32,10 @@ type Service struct {
 	// Changed is called after a webhook changed an org's plan or status,
 	// so caches (quotas, sessions) pick it up at once.
 	Changed func(ctx context.Context)
-	Log     *slog.Logger
-	Now     func() time.Time
+	// Issuer reads the self-hosted offer (licence prices); nil = licences not sold.
+	Issuer *license.Issuer
+	Log    *slog.Logger
+	Now    func() time.Time
 }
 
 // Enabled reports whether Stripe is configured.
@@ -172,6 +175,12 @@ type stripeObject struct {
 	Status            string            `json:"status"`
 	ClientReferenceID string            `json:"client_reference_id"`
 	Metadata          map[string]string `json:"metadata"`
+	CurrentPeriodEnd  int64             `json:"current_period_end"` // subscriptions
+	Items             struct {
+		Data []struct {
+			Quantity int `json:"quantity"`
+		} `json:"data"`
+	} `json:"items"`
 }
 
 // HandleWebhook verifies and applies one Stripe event. Unknown event
@@ -203,6 +212,10 @@ func (s *Service) HandleWebhook(ctx context.Context, payload []byte, signature s
 }
 
 func (s *Service) apply(ctx context.Context, typ string, o stripeObject) error {
+	// Licence subscriptions first: their events must not change the plan.
+	if handled, err := s.applyLicense(ctx, typ, o); handled {
+		return err
+	}
 	switch typ {
 	case "checkout.session.completed":
 		org := metaID(o.Metadata, "org_id")
@@ -438,4 +451,12 @@ func (s *Service) Describe() string {
 		return "stripe (test mode)"
 	}
 	return "stripe (live)"
+}
+
+// quantity is a subscription's quantity (its first item), or 0.
+func (o stripeObject) quantity() int {
+	if len(o.Items.Data) > 0 {
+		return o.Items.Data[0].Quantity
+	}
+	return 0
 }

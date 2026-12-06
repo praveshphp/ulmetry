@@ -15,6 +15,10 @@ endif
 MODULE   := github.com/praveshphp/ulmetry
 VERSION  ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS  := -s -w -X $(MODULE)/internal/version.Version=$(VERSION)
+# The licence public key (from `ulm-server license keygen`) is built into
+# release servers only; other builds trust the development key.
+LICENSE_PUB ?= $(shell cat deploy/license.pub 2>/dev/null)
+SERVER_LDFLAGS := $(LDFLAGS) -X $(MODULE)/internal/license.releasePublicKey=$(LICENSE_PUB)
 BIN      := bin
 DATA     ?= ./data
 WSL_DISTRO ?= Ubuntu
@@ -94,13 +98,14 @@ proto:
 
 ## release: static Linux binaries (server with embedded agents) + tarballs for amd64 and arm64 in dist/
 release: web
+	@if [ -z "$(LICENSE_PUB)" ] && [ "$(ALLOW_DEV_LICENSE)" != "1" ]; then echo "deploy/license.pub is missing: run ulm-server license keygen first (or ALLOW_DEV_LICENSE=1 for a test build)"; exit 1; fi
 	@rm -rf dist internal/agentdist/bin && mkdir -p dist internal/agentdist/bin
 	@# Agents first: the server embeds them (build tag agentdist) for install.sh.
 	for arch in amd64 arm64; do \
 	  CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -ldflags "$(LDFLAGS)" -o internal/agentdist/bin/ulm-agent-linux-$$arch ./cmd/ulm-agent || exit 1; \
 	done
 	for arch in amd64 arm64; do \
-	  CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -tags agentdist -ldflags "$(LDFLAGS)" -o dist/ulm-server-linux-$$arch ./cmd/ulm-server || exit 1; \
+	  CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -tags agentdist -ldflags "$(SERVER_LDFLAGS)" -o dist/ulm-server-linux-$$arch ./cmd/ulm-server || exit 1; \
 	  cp internal/agentdist/bin/ulm-agent-linux-$$arch dist/; \
 	  pkg=ulmetry-$(VERSION)-linux-$$arch; mkdir -p dist/$$pkg; \
 	  cp dist/ulm-server-linux-$$arch dist/$$pkg/ulm-server; cp dist/ulm-agent-linux-$$arch dist/$$pkg/ulm-agent; \

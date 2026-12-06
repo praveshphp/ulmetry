@@ -175,3 +175,32 @@ func (c *Client) MeterEvent(ctx context.Context, event, customer string, value i
 		"payload[value]": {fmt.Sprint(value)}, "identifier": {identifier}, "timestamp": {fmt.Sprint(at.Unix())}}
 	return c.post(ctx, "/v1/billing/meter_events", f, "", nil)
 }
+
+// CreateNamedProduct makes a product that isn't tied to a plan.
+func (c *Client) CreateNamedProduct(ctx context.Context, name string) (string, error) {
+	var out idOnly
+	err := c.post(ctx, "/v1/products", url.Values{"name": {name}}, "", &out)
+	return out.ID, err
+}
+
+// CreateQuantityCheckout starts a Checkout for a subscription of quantity
+// units of one price. meta goes on the session and on the subscription, so
+// every later event about it carries it.
+func (c *Client) CreateQuantityCheckout(ctx context.Context, customer, price string, quantity int, meta map[string]string, successURL, cancelURL string) (string, error) {
+	f := url.Values{
+		"mode": {"subscription"}, "customer": {customer},
+		"success_url": {successURL}, "cancel_url": {cancelURL},
+		"line_items[0][price]": {price}, "line_items[0][quantity]": {fmt.Sprint(quantity)},
+		"allow_promotion_codes": {"true"},
+	}
+	if org := meta["org_id"]; org != "" {
+		f.Set("client_reference_id", org)
+	}
+	for k, v := range meta {
+		f.Set("metadata["+k+"]", v)
+		f.Set("subscription_data[metadata]["+k+"]", v)
+	}
+	var out idOnly
+	err := c.post(ctx, "/v1/checkout/sessions", f, "", &out)
+	return out.URL, err
+}

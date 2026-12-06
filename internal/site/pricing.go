@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/praveshphp/ulmetry/internal/license"
 	"github.com/praveshphp/ulmetry/internal/store/sqlstore"
 )
 
@@ -222,4 +223,36 @@ func count(n int64) string {
 		b.WriteRune(c)
 	}
 	return b.String()
+}
+
+// SelfHostView is the self-hosted licence offer for the pages.
+type SelfHostView struct {
+	FreeHosts int    // hosts free with a free key (0 = none)
+	Monthly   string // price per host per month ("" = not sold monthly)
+	Yearly    string // price per host per year ("" = not sold yearly)
+}
+
+// Paid reports whether licences can be bought.
+func (v SelfHostView) Paid() bool { return v.Monthly != "" || v.Yearly != "" }
+
+func selfHostView(o license.Offer) *SelfHostView {
+	v := &SelfHostView{}
+	if o.FreeEnabled {
+		v.FreeHosts = o.FreeHosts
+	}
+	sym := symbol(o.Currency)
+	if o.PriceMonthly > 0 {
+		v.Monthly = money(sym, o.PriceMonthly)
+	}
+	if o.PriceYearly > 0 {
+		v.Yearly = money(sym, o.PriceYearly)
+	}
+	return v
+}
+
+// cachedOffer is the offer read with the plans (see cachedPlans).
+func (s *Site) cachedOffer() *license.Offer {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.offer
 }

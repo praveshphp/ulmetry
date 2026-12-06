@@ -64,3 +64,7 @@ Thumbs.db
 # Personal notes (never commit)
 /docs/m.md
 /internal/agentdist/bin/
+
+# Licence signing private key (ulm-server license keygen): never commit it.
+license-signing.key
+*.signing.key

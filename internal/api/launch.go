@@ -229,6 +229,10 @@ func (a *API) noSubscription(w http.ResponseWriter, ctx context.Context, orgID i
 		writeError(w, http.StatusConflict, "cancel the subscription under Settings → Billing first")
 		return false
 	}
+	if a.Issuer.Enabled() && a.paidLicense(ctx, orgID) {
+		writeError(w, http.StatusConflict, "cancel the self-hosted licence subscription under Settings → Self-hosted first")
+		return false
+	}
 	return true
 }
 

@@ -48,6 +48,7 @@ For the monitoring data our customers send to the Service, the customer is the c
 - **Billing data:** handled by our payment provider, Stripe. We store the Stripe customer and subscription IDs, never your card number.
 - **Usage data:** sign-in times, IP addresses used for rate limiting and security, and which plan limits your organisation uses.
 - **Monitoring data:** metrics, logs, traces and uptime results sent by your agents and applications. Logs and traces can contain personal data; organisations can have email addresses, IP addresses, tokens and card numbers removed before storage (Settings → Organisation → Log scrubbing).
+- **Self-hosted servers:** if you run Ulmetry on your own server with a licence key, that server sends us once a day its random server ID, licence ID, software version, operating system and the number of hosts and organisations on it, so we can renew your key and see how licences are used. It never sends host names, metrics, logs or traces.
 
 ## Why we use it
 
@@ -124,6 +125,13 @@ Your monitoring data stays yours. We process it only to provide the Service, as 
 - If a payment fails, we warn you; if it is still unpaid after 7 days, data intake is paused until it is paid.
 - You can cancel at any time in the customer portal; the plan then ends at [the end of the billing period / immediately]. [State your refund policy.]
 - We may change prices with [30] days' notice by email.
+
+## Self-hosted licences
+
+- Running Ulmetry on your own server needs a licence key from us: free for the number of hosts we offer for free (if any), paid per host monthly or yearly for more. A licence covers one server.
+- The server checks in with us once a day (see the Privacy Policy for what it sends). Renewals arrive through the check-in. If it can't reach us, it keeps working until the key expires and for 14 days after.
+- When a key expires or is withdrawn, the server stops accepting new data; data already stored stays readable. We may withdraw a key that is shared between servers, unpaid or used against these terms.
+- You may not remove or work around the licence check, or share keys.
 
 ## Availability
 

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/praveshphp/ulmetry/internal/license"
 	"github.com/praveshphp/ulmetry/internal/store/sqlstore"
 )
 
@@ -254,5 +255,24 @@ func BenchmarkHome(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		h.ServeHTTP(httptest.NewRecorder(), r)
+	}
+}
+
+func TestSelfHostedPrices(t *testing.T) {
+	_, h := newTestSite(t, launchPlans(), Options{SignupOpen: true,
+		SelfHost: func(context.Context) (license.Offer, error) {
+			return license.Offer{FreeEnabled: true, FreeHosts: 1, PriceMonthly: 300, PriceYearly: 3000, Currency: "usd"}, nil
+		}})
+	_, body := get(t, h, "/pricing", false)
+	for _, want := range []string{"for 1 host", "More hosts: $3 per host per month, or $30 per host per year"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("pricing: missing %q", want)
+		}
+	}
+	_, body = get(t, h, "/self-hosted", false)
+	for _, want := range []string{"Free for 1 host with a free licence key.", "More hosts cost $3 per host per month or $30 per host per year.", "Admin → Licence"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("self-hosted: missing %q", want)
+		}
 	}
 }

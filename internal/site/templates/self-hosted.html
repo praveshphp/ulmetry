@@ -35,6 +35,20 @@
   </div>
 </section>
 
+<section class="detail">
+  <div class="wrap detail-in">
+    <h2 class="section-title">Licence</h2>
+    <p class="section-lede">{{with .SelfHost}}{{if .FreeHosts}}Free for {{.FreeHosts}} host{{if ne .FreeHosts 1}}s{{end}} with a free licence key.{{end}}{{if .Paid}} More hosts cost {{if .Monthly}}{{.Monthly}} per host per month{{end}}{{if and .Monthly .Yearly}} or {{end}}{{if .Yearly}}{{.Yearly}} per host per year{{end}}.{{end}}{{else}}Every self-hosted server needs a licence key.{{end}}
+      Keys renew by themselves while your server can reach us.</p>
+    <ul class="ticks">
+      <li>Once a day your server sends us its server ID, licence, version and number of hosts: never host names, metrics, logs or traces</li>
+      <li>No internet for a while? It keeps working until the key expires, then 14 more days</li>
+      <li>Nothing is ever deleted when a key runs out: only new data stops</li>
+      <li>One key covers every organisation on your server</li>
+    </ul>
+  </div>
+</section>
+
 <section class="steps">
   <div class="wrap">
     <h2 class="section-title">Install on a Linux server</h2>
@@ -63,12 +77,16 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now ulm-server</code></pre>
       </li>
       <li>
+        <h3>Add your licence key</h3>
+        <p>{{if .SignupOpen}}<a href="/signup">Create an account</a>{{else}}Sign in{{end}} here, open Settings → Self-hosted and copy your key{{with .SelfHost}}{{if .FreeHosts}} (free for {{.FreeHosts}} host{{if ne .FreeHosts 1}}s{{end}}){{end}}{{end}}. Paste it under Admin → Licence on your server. A new server works with 1 host for 14 days before it needs a key.</p>
+      </li>
+      <li>
         <h3>Add your hosts</h3>
         <p>Your server hands out the agent installer itself.</p>
         <pre class="cmd"><code>curl -sSL https://monitor.example.com/install.sh | sudo sh -s ulm_YOUR_KEY</code></pre>
       </li>
     </ol>
-    <p class="fine">Docker Compose files are in the source too. The README that comes with each release links to the full install guide, with every setting.</p>
+    <p class="fine">The README that comes with each release links to the full install guide, with every setting.</p>
   </div>
 </section>
 

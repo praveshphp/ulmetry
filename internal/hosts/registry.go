@@ -123,7 +123,11 @@ type Registry struct {
 	// yet is registered (the plan's host limit); count returns how many
 	// hosts the org has.
 	AllowNew func(orgID int64, count func() int) error
-	newMu    sync.Mutex // serialises new-host checks with their insert
+	// Allowed, when set, is asked for every batch of a known host (the
+	// self-hosted licence: hosts beyond its count are refused). It must be
+	// cheap: it runs on the hot path.
+	Allowed func(ctx context.Context, hostID int64) error
+	newMu   sync.Mutex // serialises new-host checks with their insert
 }
 
 // NewRegistry returns an empty registry backed by store.
@@ -137,11 +141,11 @@ func NewRegistry(store *sqlstore.Store, log *slog.Logger) *Registry {
 	}
 }
 
-// Observe records that a host of org reported at seen, and returns its ID.
+// observe records that a host of org reported at seen, and returns its ID.
 // The common case (known host, unchanged details) is a map lookup. Only a
 // new host, or one whose details changed (hostname, kernel, agent version
 // ...), costs a SQLite write.
-func (r *Registry) Observe(ctx context.Context, h sqlstore.Host) (int64, error) {
+func (r *Registry) observe(ctx context.Context, h sqlstore.Host) (int64, error) {
 	key := machineKey{h.OrgID, h.MachineID}
 
 	r.mu.Lock()
@@ -185,11 +189,11 @@ func (r *Registry) Observe(ctx context.Context, h sqlstore.Host) (int64, error) 
 	return id, nil
 }
 
-// ObserveLogs is Observe for log batches, which don't carry the metrics
+// observeLogs is observe for log batches, which don't carry the metrics
 // interval: a known host only gets its last-seen time bumped, and a host
 // seen for the first time is registered with the default 10 s interval
 // (its first metrics batch then fills in the real details).
-func (r *Registry) ObserveLogs(ctx context.Context, h sqlstore.Host) (int64, error) {
+func (r *Registry) observeLogs(ctx context.Context, h sqlstore.Host) (int64, error) {
 	key := machineKey{h.OrgID, h.MachineID}
 	r.mu.Lock()
 	if e, ok := r.byMachine[key]; ok {
@@ -205,7 +209,7 @@ func (r *Registry) ObserveLogs(ctx context.Context, h sqlstore.Host) (int64, err
 	if h.IntervalSeconds <= 1 {
 		h.IntervalSeconds = 10
 	}
-	return r.Observe(ctx, h)
+	return r.observe(ctx, h)
 }
 
 // sameDetails reports whether the descriptive fields match, i.e. whether
@@ -337,4 +341,31 @@ func (r *Registry) checkNew(ctx context.Context, h sqlstore.Host) error {
 		n, _ := r.store.CountHosts(ctx, h.OrgID)
 		return n
 	})
+}
+
+// Observe records that a host of org reported at seen, and returns its ID.
+// The common case (known host, unchanged details) is a map lookup. Only a
+// new host, or one whose details changed (hostname, kernel, agent version
+// ...), costs a SQLite write. A host the licence doesn't cover is
+// recorded (it shows as online) but its data is refused.
+func (r *Registry) Observe(ctx context.Context, h sqlstore.Host) (int64, error) {
+	id, err := r.observe(ctx, h)
+	return r.check(ctx, id, err)
+}
+
+// ObserveLogs is Observe for log batches (see observeLogs).
+func (r *Registry) ObserveLogs(ctx context.Context, h sqlstore.Host) (int64, error) {
+	id, err := r.observeLogs(ctx, h)
+	return r.check(ctx, id, err)
+}
+
+// check applies Allowed to an observe result.
+func (r *Registry) check(ctx context.Context, id int64, err error) (int64, error) {
+	if err != nil || r.Allowed == nil {
+		return id, err
+	}
+	if err := r.Allowed(ctx, id); err != nil {
+		return 0, err
+	}
+	return id, nil
 }

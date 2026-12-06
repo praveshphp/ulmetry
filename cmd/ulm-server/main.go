@@ -44,6 +44,8 @@ Commands:
   backup        back up a stopped server's data folder (a running server: use -backup-dir)
   restore       restore a backup into a new data folder
   probe         run an uptime probe in another region for a main server
+  license keygen  make the licence signing key pair (once, for app.aivapour.com)
+  license create  sign a licence key offline (needs ULM_LICENSE_SIGNING_KEY)
   version       print the version
 
 Run "ulm-server <command> -h" for a command's flags.
@@ -51,6 +53,7 @@ Some flags also read an env var; "-h" on a command shows which (e.g. -data → U
 Email alerts and account emails use ULM_SMTP_HOST, ULM_SMTP_PORT (587), ULM_SMTP_USER, ULM_SMTP_PASS, ULM_SMTP_FROM.
 Channel secrets are encrypted with ULM_SECRET_KEY or <data>/secret.key (back it up).
 Billing (paid plans through Stripe) uses ULM_STRIPE_SECRET_KEY and ULM_STRIPE_WEBHOOK_SECRET.
+Licence keys are signed with ULM_LICENSE_SIGNING_KEY (app.aivapour.com only; required with -saas).
 `
 
 func main() {
@@ -74,6 +77,8 @@ func main() {
 		err = cmdRestore(args)
 	case "probe":
 		err = cmdProbe(args)
+	case "license":
+		err = subcommand(args, map[string]func([]string) error{"keygen": cmdLicenseKeygen, "create": cmdLicenseCreate})
 	case "version", "-version", "--version":
 		fmt.Println("ulm-server", version.Version)
 	case "-h", "--help", "help":
@@ -141,6 +146,7 @@ func cmdServe(args []string) error {
 	trustProxy := fs.Bool("trust-proxy", os.Getenv("ULM_TRUST_PROXY") == "1", "behind a reverse proxy: take client IPs (for login rate limits) from X-Forwarded-For (env ULM_TRUST_PROXY=1)")
 	statusDomain := fs.String("status-domain", os.Getenv("ULM_STATUS_DOMAIN"), "shared name for public status pages, e.g. status.example.com (/<org>); customers point their own status domain here with a CNAME (env ULM_STATUS_DOMAIN)")
 	sitePages := fs.String("site", os.Getenv("ULM_SITE"), "public pages at /, /pricing, /product/...: on or off; default on with -saas (env ULM_SITE)")
+	licenseServer := fs.String("license-server", env("ULM_LICENSE_SERVER", ""), "self-hosted: where the daily licence check-in goes (default https://app.aivapour.com; env ULM_LICENSE_SERVER)")
 	region := fs.String("region", env("ULM_REGION", "main"), "name of this server's own uptime probe region, shown next to other probes' regions (env ULM_REGION)")
 	debug := fs.Bool("debug", false, "debug logging")
 	fs.Parse(args)
@@ -179,7 +185,8 @@ func cmdServe(args []string) error {
 		BackupDir: *backupDir, BackupEvery: *backupEvery, BackupKeep: *backupKeep,
 		TLS:    server.TLSOptions{Domains: splitList(*tlsDomains), Email: *tlsEmail, CertFile: *tlsCert, KeyFile: *tlsKey, HTTPListen: *httpListen},
 		Signup: *signup, SaaS: *saas, Site: *sitePages, AppDomain: *appDomain, IngestDomain: *ingestDomain, TrustProxy: *trustProxy,
-		StatusDomain: *statusDomain, Region: *region,
+		StatusDomain: *statusDomain, Region: *region, LicenseServer: *licenseServer,
+		LicenseSigningKey: os.Getenv("ULM_LICENSE_SIGNING_KEY"), // secret: environment only
 		// Billing keys are secrets: environment only, never flags (flags show in ps).
 		StripeKey: os.Getenv("ULM_STRIPE_SECRET_KEY"), StripeWebhookSecret: os.Getenv("ULM_STRIPE_WEBHOOK_SECRET"), StripeAPI: os.Getenv("ULM_STRIPE_API"),
 	})

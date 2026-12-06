@@ -22,6 +22,7 @@ import (
 	"github.com/praveshphp/ulmetry/internal/backup"
 	"github.com/praveshphp/ulmetry/internal/billing"
 	"github.com/praveshphp/ulmetry/internal/hosts"
+	"github.com/praveshphp/ulmetry/internal/license"
 	"github.com/praveshphp/ulmetry/internal/query"
 	"github.com/praveshphp/ulmetry/internal/quota"
 	"github.com/praveshphp/ulmetry/internal/ratelimit"
@@ -82,6 +83,10 @@ type Deps struct {
 	// remote probes too).
 	BlockPrivate bool
 	Billing      *billing.Service // Stripe billing (nil or no client = off)
+	// Self-hosted licences: Guard on a self-hosted server (Admin → Licence),
+	// Issuer on app.aivapour.com (keys, check-ins, sales). Either may be nil.
+	Guard  *license.Guard
+	Issuer *license.Issuer
 	// Status pages on their own names: StatusShared serves /<slug>,
 	// StatusTarget is what customer domains must CNAME to (usually the
 	// same), ServerNames are this server's own names (never a customer's).
@@ -150,6 +155,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	a.registerSuper(mux)
 	a.registerBilling(mux)
 	a.registerLaunch(mux)
+	a.registerLicenses(mux)
 	mux.Handle("GET /api/v1/hosts", a.requireSession(a.listHosts))
 	mux.Handle("GET /api/v1/hosts/{id}", a.requireSession(a.getHost))
 	mux.Handle("GET /api/v1/metrics/query_range", a.requireSession(a.queryRange))
@@ -327,6 +333,11 @@ type meResponse struct {
 	IngestURL string        `json:"ingest_url,omitempty"`
 	// TrialOffer is the upgrade offer shown while the org is on a trial.
 	TrialOffer string `json:"trial_offer,omitempty"`
+	// Licensing: "guard" on a self-hosted server (Admin → Licence), "issuer"
+	// on app.aivapour.com (Settings → Self-hosted), "" otherwise.
+	Licensing string `json:"licensing,omitempty"`
+	// LicenseNotice warns super-admins of a self-hosted server about its licence.
+	LicenseNotice string `json:"license_notice,omitempty"`
 }
 
 type orgJSON struct {
@@ -386,6 +397,15 @@ func (a *API) writeMe(w http.ResponseWriter, ctx context.Context, sess sqlstore.
 	resp.Signup, resp.EmailOn = a.Signup, a.Mail != nil
 	resp.IngestURL = a.IngestURL
 	resp.CanOrgs = a.Signup == SignupOpen || u.SuperAdmin
+	switch {
+	case a.Guard != nil:
+		resp.Licensing = "guard"
+		if u.SuperAdmin {
+			resp.LicenseNotice = a.Guard.Status(ctx).Notice
+		}
+	case a.Issuer.Enabled():
+		resp.Licensing = "issuer"
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 

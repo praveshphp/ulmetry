@@ -27,12 +27,24 @@
       {{end}}
       <article class="plan plan-self">
         <h2>Self-hosted</h2>
+        {{with $.SelfHost}}
+        {{if .FreeHosts}}<p class="price"><span class="amount">Free</span> <span class="per">for {{.FreeHosts}} host{{if ne .FreeHosts 1}}s{{end}}</span></p>
+        {{else if .Monthly}}<p class="price"><span class="amount">{{.Monthly}}</span> <span class="per">per host per month</span></p>
+        {{else}}<p class="price"><span class="amount">Your server</span></p>{{end}}
+        <ul class="plan-lines">
+          {{if and .FreeHosts .Paid}}<li>More hosts: {{if .Monthly}}{{.Monthly}} per host per month{{end}}{{if and .Monthly .Yearly}}, or {{end}}{{if .Yearly}}{{.Yearly}} per host per year{{end}}</li>{{else if .Yearly}}<li>Or {{.Yearly}} per host per year</li>{{end}}
+          <li>The same software as one binary, on your machine</li>
+          <li>Your data never leaves it</li>
+          <li>A licence key, checked in once a day</li>
+        </ul>
+        {{else}}
         <p class="price"><span class="amount">Your server</span></p>
         <ul class="plan-lines">
           <li>The same software as one binary</li>
           <li>Data stays on your machine</li>
           <li>Limits and retention set by you</li>
         </ul>
+        {{end}}
         <a class="btn btn-quiet" href="/self-hosted">Self-hosting guide</a>
       </article>
     </div>

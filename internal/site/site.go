@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/praveshphp/ulmetry/internal/license"
 	"github.com/praveshphp/ulmetry/internal/store/sqlstore"
 )
 
@@ -38,6 +39,9 @@ type Options struct {
 	// Plans lists the plans (Admin → Plans), for the pricing page and the
 	// trial length on buttons.
 	Plans func(ctx context.Context) ([]sqlstore.Plan, error)
+	// SelfHost returns the self-hosted licence offer (Admin → Self-hosted),
+	// for the self-hosted and pricing pages. Nil: no prices are shown.
+	SelfHost func(ctx context.Context) (license.Offer, error)
 	// SignupOpen: anyone may create an account, so buttons go to /signup.
 	// Otherwise they go to the sign-in page.
 	SignupOpen bool
@@ -70,6 +74,7 @@ type Site struct {
 	mu        sync.Mutex // guards the plan cache below
 	plans     []sqlstore.Plan
 	plansAt   time.Time
+	offer     *license.Offer // cached with the plans
 	plansErr  error
 	plansTTL  time.Duration
 	staticDir fs.FS
@@ -217,8 +222,9 @@ type View struct {
 	FreePlan           bool   // the default plan is free forever (beta)
 	IngestURL          string // for install commands
 	Year               int
-	AssetV             string   // ?v= value for the CSS and JS links
-	Pricing            *Pricing // only on /pricing
+	AssetV             string        // ?v= value for the CSS and JS links
+	Pricing            *Pricing      // only on /pricing
+	SelfHost           *SelfHostView // self-hosted licence prices (nil = not shown)
 }
 
 // Link is a button's text and address.
@@ -258,6 +264,9 @@ func (s *Site) viewData(r *http.Request, p *page) View {
 	if p.path == "/pricing" {
 		v.Pricing = s.pricing(plans)
 	}
+	if o := s.cachedOffer(); o != nil {
+		v.SelfHost = selfHostView(*o)
+	}
 	return v
 }
 
@@ -281,6 +290,11 @@ func (s *Site) cachedPlans(ctx context.Context) []sqlstore.Plan {
 		}
 		s.plansErr = err
 		return s.plans // keep showing the last good list
+	}
+	if s.opt.SelfHost != nil {
+		if o, err := s.opt.SelfHost(ctx); err == nil {
+			s.offer = &o
+		}
 	}
 	s.plans, s.plansErr = plans, nil
 	return plans
