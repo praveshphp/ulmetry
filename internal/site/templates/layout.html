@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{{.Title}}</title>
+<meta name="description" content="{{.Description}}">
+{{if .Canonical}}<link rel="canonical" href="{{.Canonical}}">
+<meta property="og:url" content="{{.Canonical}}">{{end}}
+<meta property="og:type" content="website">
+<meta property="og:title" content="{{.Title}}">
+<meta property="og:description" content="{{.Description}}">
+<link rel="icon" href="/site/favicon.svg" type="image/svg+xml">
+<script>try{var t=localStorage.getItem('ulm.theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="/site/site.css?v={{.AssetV}}">
+<script src="/site/site.js?v={{.AssetV}}" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="/" aria-label="Ulmetry home">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 9h3l2-6 4 10 2-4h3"/></svg>
+      Ulmetry
+    </a>
+    <button class="menu-btn" type="button" aria-expanded="false" aria-controls="nav">Menu</button>
+    <nav id="nav" class="nav" aria-label="Main">
+      <div class="nav-group">
+        <button type="button" class="nav-link nav-drop" aria-expanded="false" aria-controls="products" {{current .Nav "product"}}>Product</button>
+        <ul id="products" class="drop">
+          <li><a href="/product/infrastructure"><b>Infrastructure</b><span>Hosts and Docker containers</span></a></li>
+          <li><a href="/product/logs"><b>Logs</b><span>Search and live tail</span></a></li>
+          <li><a href="/product/apm"><b>APM and traces</b><span>Endpoints, errors, latency</span></a></li>
+          <li><a href="/product/uptime"><b>Uptime and status pages</b><span>Checks from several regions</span></a></li>
+          <li><a href="/product/alerts"><b>Alerts</b><span>Slack, Telegram, email and more</span></a></li>
+        </ul>
+      </div>
+      <a class="nav-link" href="/integrations" {{current .Nav "integrations"}}>Integrations</a>
+      <a class="nav-link" href="/pricing" {{current .Nav "pricing"}}>Pricing</a>
+      <a class="nav-link" href="/self-hosted" {{current .Nav "self-hosted"}}>Self-hosted</a>
+      <span class="nav-gap"></span>
+      {{if .SignedIn}}
+      <a class="btn btn-primary btn-sm" href="/">Open dashboard</a>
+      {{else}}
+      <a class="nav-link" href="/login">Sign in</a>
+      {{if .SignupOpen}}<a class="btn btn-primary btn-sm" href="/signup">{{if .TrialDays}}Start free trial{{else}}Sign up{{end}}</a>{{end}}
+      {{end}}
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+{{template "content" .}}
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="foot-brand">
+      <a class="brand" href="/">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 9h3l2-6 4 10 2-4h3"/></svg>
+        Ulmetry
+      </a>
+      <p>Monitoring for people who run their own servers.</p>
+    </div>
+    <div>
+      <h2>Product</h2>
+      <ul>
+        <li><a href="/product/infrastructure">Infrastructure</a></li>
+        <li><a href="/product/logs">Logs</a></li>
+        <li><a href="/product/apm">APM and traces</a></li>
+        <li><a href="/product/uptime">Uptime and status pages</a></li>
+        <li><a href="/product/alerts">Alerts</a></li>
+      </ul>
+    </div>
+    <div>
+      <h2>Get started</h2>
+      <ul>
+        <li><a href="/pricing">Pricing</a></li>
+        <li><a href="/integrations">Integrations</a></li>
+        <li><a href="/self-hosted">Self-hosted</a></li>
+        {{if .SignedIn}}<li><a href="/">Your dashboard</a></li>{{else}}<li><a href="/login">Sign in</a></li>{{end}}
+      </ul>
+    </div>
+    <div>
+      <h2>Legal</h2>
+      <ul>
+        <li><a href="/legal/privacy">Privacy policy</a></li>
+        <li><a href="/legal/terms">Terms of service</a></li>
+        <li><a href="/legal/dpa">Data processing agreement</a></li>
+      </ul>
+    </div>
+  </div>
+  <div class="wrap foot-base">© {{.Year}} Ulmetry</div>
+</footer>
+</body>
+</html>

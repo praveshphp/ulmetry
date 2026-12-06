@@ -76,6 +76,7 @@ Both names get certificates automatically (unless `ULM_TLS_DOMAINS` or a certifi
 | SaaS mode, domains | `-saas`, `-app-domain`, `-ingest-domain` (`ULM_SAAS`, `ULM_APP_DOMAIN`, `ULM_INGEST_DOMAIN`) | off |
 | Behind a proxy | `-trust-proxy` / `ULM_TRUST_PROXY=1` | off |
 | Shared status page name | `-status-domain` / `ULM_STATUS_DOMAIN` (customers' own domains CNAME to it) | off |
+| Public pages (home, pricing, product pages) | `-site on\|off` / `ULM_SITE` | on with `-saas`, else off |
 | Billing (Stripe) | `ULM_STRIPE_SECRET_KEY`, `ULM_STRIPE_WEBHOOK_SECRET` (environment only); see [operations.md](operations.md#billing-stripe) | off |
 | Secret key | `ULM_SECRET_KEY` or `<data>/secret.key` | created on first start |
 | Region name of this server's uptime probe | `-region` / `ULM_REGION` (probes in other regions: see [operations.md](operations.md#uptime-probes-in-other-regions)) | `main` |

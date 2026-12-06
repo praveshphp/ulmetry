@@ -2,6 +2,8 @@
 
 One dated line (or short block) per milestone.
 
+- 2026-12-06: **Public website.** Home, pricing, product pages (infrastructure, logs, APM and traces, uptime and status pages, alerts), self-hosted and integrations pages, served by the server from `internal/site` with `-site` (on by default with `-saas`). Signed-out visitors at `/` get the home page; the pricing page shows the plans from Admin → Plans, with a bill estimate. Light and dark themes, phone layout, `robots.txt` and `sitemap.xml`.
+
 - 2026-12-06: **Full regression test** of the production build (Linux, agents embedded) in SaaS mode inside WSL, with the real agent, OTLP traces and logs (HTTP and gRPC, main port too), the WordPress harness, fake SMTP and fake Stripe: about 150 scripted checks plus every page in the browser in dark and light mode. **Fixed:** a user without any organisation could not sign in (500), and leaving or deleting the open organisation signed people out instead of moving them to another of their organisations (migration 9: sessions may have no organisation); the dashboard panel editor ignored a metric picked but not "added" and Save silently dropped an open panel; the Setup page pointed OpenTelemetry at port 4318 even when another port was configured (it now uses the main address, which always serves OTLP); a flaky Windows-only uptime test.
 
 - 2026-12-05: **Milestone 9 (Public launch: free trial replaces the Free plan) done.**

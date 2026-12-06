@@ -32,6 +32,7 @@ import (
 	"github.com/praveshphp/ulmetry/internal/quota"
 	"github.com/praveshphp/ulmetry/internal/secrets"
 	"github.com/praveshphp/ulmetry/internal/selfstats"
+	"github.com/praveshphp/ulmetry/internal/site"
 	"github.com/praveshphp/ulmetry/internal/store/logstore"
 	"github.com/praveshphp/ulmetry/internal/store/metricstore"
 	"github.com/praveshphp/ulmetry/internal/store/sqlstore"
@@ -65,6 +66,7 @@ type Config struct {
 	OTLPHTTPListen      string        // e.g. ":4318" ("" = off; /v1/traces is also on the main port)
 	Signup              string        // "off", "invite" or "open" (see api.Signup*)
 	SaaS                bool          // SaaS defaults: open sign-up, private check targets blocked, 30 s minimum check interval
+	Site                string        // public pages (home, pricing, product pages): "on" or "off"; default on with SaaS
 	AppDomain           string        // e.g. app.example.com: only the dashboard and API are served there
 	IngestDomain        string        // e.g. ingest.example.com: only agents, OTLP and the installer
 	TrustProxy          bool          // behind a reverse proxy: client IPs from X-Forwarded-For
@@ -214,7 +216,26 @@ func Run(ctx context.Context, cfg Config) error {
 	}).Register(mux)
 	agentdist.New(ingestURL(cfg), version.Version).Register(mux) // /install.sh and agent downloads
 	wordpress.Register(mux)                                      // /download/ulmetry-wordpress.zip
-	mux.Handle("/", web.Handler())
+	var dashboard http.Handler = web.Handler()
+	if cfg.Site == "on" {
+		// The public pages. A signed-out visitor at "/" gets the home page
+		// instead of the sign-in form.
+		pages, err := site.New(site.Options{
+			Plans: store.ListPlans, SignupOpen: cfg.Signup == api.SignupOpen, PublicURL: cfg.PublicURL,
+			IngestURL: ingestURL(cfg), SessionCookie: api.SessionCookie, Log: log,
+			ValidSession: func(ctx context.Context, token string) bool {
+				_, err := sessions.Lookup(ctx, token) // cached for a minute after a hit
+				return err == nil
+			},
+			MetricDays: days(cfg.Retention1h), LogDays: days(cfg.LogRetention), TraceDays: days(cfg.TraceRetention),
+		})
+		if err != nil {
+			return err
+		}
+		pages.Register(mux)
+		dashboard = pages.Home(dashboard)
+	}
+	mux.Handle("/", dashboard)
 
 	srv := &http.Server{
 		Addr:              cfg.Listen,

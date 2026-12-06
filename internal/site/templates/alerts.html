@@ -1,0 +1,57 @@
+{{define "content"}}
+<section class="page-head product-head">
+  <div class="wrap product-head-in">
+    <div>
+      <p class="crumb"><a href="/product/alerts" aria-current="page">Alerts</a></p>
+      <h1>The right message, once, where your team already is.</h1>
+      <p class="lede">Rules on hosts, metrics, logs, endpoints, containers and uptime, checked every 30 seconds. One message when something breaks, one when it recovers.</p>
+      <div class="actions">{{template "cta-button" .}}</div>
+    </div>
+    {{template "mock-alert"}}
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap features">
+    <div class="feature">
+      <h2>On from the first minute</h2>
+      <p>New accounts start with rules for a host going quiet, high CPU, low memory, disks filling up, a site going down and certificates about to expire.</p>
+    </div>
+    <div class="feature">
+      <h2>Rules on anything you collect</h2>
+      <p>Any metric with a threshold, a log search that matches too often, an endpoint’s error rate or p95 latency, a container that restarts, a local check that fails.</p>
+    </div>
+    <div class="feature">
+      <h2>No flapping</h2>
+      <p>A rule must stay broken for the time you set before it fires. Restarting the server doesn’t send the same alert again.</p>
+    </div>
+    <div class="feature">
+      <h2>Reminders and silences</h2>
+      <p>Get reminded while something stays broken. Silence a rule or a host during maintenance.</p>
+    </div>
+    <div class="feature">
+      <h2>Test before you rely on it</h2>
+      <p>Every channel has a test button, so you know messages arrive before the night they matter.</p>
+    </div>
+    <div class="feature">
+      <h2>Secrets kept encrypted</h2>
+      <p>Bot tokens and webhook addresses are encrypted in the database, not stored as plain text.</p>
+    </div>
+  </div>
+</section>
+
+<section class="detail">
+  <div class="wrap detail-in">
+    <h2 class="section-title">Where alerts go</h2>
+    <ul class="channels">
+      <li><b>Slack</b> incoming webhooks</li>
+      <li><b>Telegram</b> bots, to a chat or group</li>
+      <li><b>Discord</b> webhooks</li>
+      <li><b>Email</b> to any list of addresses</li>
+      <li><b>Webhook</b> with a signed JSON body, for anything else</li>
+    </ul>
+  </div>
+</section>
+
+{{template "closing" .}}
+{{end}}

@@ -1,0 +1,89 @@
+{{define "content"}}
+<section class="page-head">
+  <div class="wrap">
+    <h1>Your monitoring, on your server.</h1>
+    <p class="lede">Ulmetry is one program with its storage built in. Put it on a small VPS next to your sites, and your metrics, logs and traces never leave machines you control.</p>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap features">
+    <div class="feature">
+      <h2>Nothing else to run</h2>
+      <p>No Postgres, Redis, Elasticsearch or ClickHouse. Metrics, logs and traces are stored in folders under one data directory; settings live in one SQLite file.</p>
+    </div>
+    <div class="feature">
+      <h2>Light on resources</h2>
+      <p>With 20 hosts reporting every 10 seconds the server used 37 MB of memory in our tests. Plan for about 75 MB of disk per host per month.</p>
+    </div>
+    <div class="feature">
+      <h2>HTTPS built in</h2>
+      <p>Point a domain at the server and it gets and renews its own Let’s Encrypt certificate. It also runs happily behind Nginx or OpenLiteSpeed.</p>
+    </div>
+    <div class="feature">
+      <h2>Backups and restore</h2>
+      <p>Scheduled backups of everything, a download button in the dashboard, and a restore command that brings a new server up from one file.</p>
+    </div>
+    <div class="feature">
+      <h2>Retention you choose</h2>
+      <p>Defaults: 15 days of raw metrics, 90 days at 1-minute and a year at 1-hour detail, 7 days of logs and 3 days of traces. Change each with one flag.</p>
+    </div>
+    <div class="feature">
+      <h2>Teams and organisations</h2>
+      <p>Invite people with roles, require two-factor sign-in, and keep separate organisations whose data never mixes.</p>
+    </div>
+  </div>
+</section>
+
+<section class="steps">
+  <div class="wrap">
+    <h2 class="section-title">Install on a Linux server</h2>
+    <ol class="step-list">
+      <li>
+        <h3>Install the server</h3>
+        <p>Copy <code>ulm-server</code> from a release to the machine and create its user and folders.</p>
+        <pre class="cmd"><code>sudo useradd --system --home /var/lib/ulmetry --shell /usr/sbin/nologin ulmetry
+sudo install -m 0755 ulm-server /usr/local/bin/ulm-server
+sudo install -d -o ulmetry -g ulmetry -m 0750 /var/lib/ulmetry</code></pre>
+      </li>
+      <li>
+        <h3>Create your login</h3>
+        <p>This makes your organisation, an administrator account and the first ingest key.</p>
+        <pre class="cmd"><code>sudo -u ulmetry ulm-server init -data /var/lib/ulmetry -email you@example.com</code></pre>
+      </li>
+      <li>
+        <h3>Start it with HTTPS</h3>
+        <p>Put your domain in <code>/etc/ulmetry/server.env</code> and start the included systemd service.</p>
+        <pre class="cmd"><code>ULM_TLS_DOMAINS=monitor.example.com
+ULM_TLS_EMAIL=you@example.com
+ULM_PUBLIC_URL=https://monitor.example.com
+
+sudo install -m 0644 ulm-server.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now ulm-server</code></pre>
+      </li>
+      <li>
+        <h3>Add your hosts</h3>
+        <p>Your server hands out the agent installer itself.</p>
+        <pre class="cmd"><code>curl -sSL https://monitor.example.com/install.sh | sudo sh -s ulm_YOUR_KEY</code></pre>
+      </li>
+    </ol>
+    <p class="fine">Docker Compose files are in the source too. The README that comes with each release links to the full install guide, with every setting.</p>
+  </div>
+</section>
+
+<section class="choice">
+  <div class="wrap choice-in">
+    <div class="choice-col">
+      <h2>Rather not run a server?</h2>
+      <p>The hosted service is the same software, with storage, backups, upgrades and probes in several regions taken care of.</p>
+      {{template "cta-button" .}}
+    </div>
+    <div class="choice-col">
+      <h2>Compare the plans</h2>
+      <p>See what the hosted plans include and estimate your bill.</p>
+      <a class="btn btn-quiet" href="/pricing">See pricing</a>
+    </div>
+  </div>
+</section>
+{{end}}

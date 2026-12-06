@@ -28,6 +28,12 @@ func applyDomainDefaults(cfg *Config) {
 			cfg.Signup = "open"
 		}
 	}
+	if cfg.Site == "" {
+		cfg.Site = "off"
+		if cfg.SaaS {
+			cfg.Site = "on" // the public pages: home, pricing, product pages
+		}
+	}
 	if cfg.Signup == "" {
 		cfg.Signup = "off"
 	}
@@ -165,3 +171,6 @@ func seedSaaSPlans(ctx context.Context, cfg Config, store *sqlstore.Store) error
 	}
 	return nil
 }
+
+// days converts a retention to whole days (for the pricing page).
+func days(d time.Duration) int { return int(d / (24 * time.Hour)) }

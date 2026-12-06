@@ -135,6 +135,10 @@ Channel secrets (bot tokens, webhook URLs) are encrypted with `ULM_SECRET_KEY`, 
 - **Status pages on your own name:** `-status-domain status.example.com` serves every public status page at `/<org>`, and an organisation can put its page on its own domain (CNAME + Verify under Uptime).
 - **Billing:** plans can have prices (monthly fee, per host, per GB of logs, per million spans); owners buy them with Stripe Checkout under **Settings → Billing**, usage is reported to Stripe daily, failed payments get a 7-day grace period. Set `ULM_STRIPE_SECRET_KEY` and `ULM_STRIPE_WEBHOOK_SECRET`; `make stripefake` stands in for Stripe locally. See [docs/operations.md](docs/operations.md#billing-stripe).
 
+### Public website
+
+- **Marketing pages in the server:** with `-saas` (or `-site on`), signed-out visitors at `/` get a home page instead of the sign-in form. The other pages are `/pricing`, `/product/infrastructure`, `/product/logs`, `/product/apm`, `/product/uptime`, `/product/alerts`, `/self-hosted` and `/integrations`, plus `/robots.txt` and `/sitemap.xml`. Signed-in users still get the dashboard at `/`. The pricing page reads the plans from **Admin → Plans**, so a price change shows within 30 seconds, without a release. The templates and styles are in `internal/site` (plain HTML templates and CSS, no build step). `-site off` turns the pages off.
+
 ### Public launch: trials, retention, privacy, regions
 
 - **Trials:** **Admin → Plans → Make it a trial…** turns the Free plan into a trial (30 days for new sign-ups, a notice period for existing users, an optional upgrade offer). A banner counts down and owners get reminder emails 30, 7 and 1 days before the end.

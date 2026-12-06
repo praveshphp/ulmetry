@@ -1,0 +1,65 @@
+{{define "content"}}
+<section class="page-head product-head">
+  <div class="wrap product-head-in">
+    <div>
+      <p class="crumb"><a href="/product/uptime" aria-current="page">Uptime and status pages</a></p>
+      <h1>Hear about downtime from us, not from your customers.</h1>
+      <p class="lede">Check websites, APIs and ports around the clock from more than one region, get warned before certificates expire, and keep customers informed on a status page.</p>
+      <div class="actions">{{template "cta-button" .}}</div>
+    </div>
+    {{template "mock-uptime"}}
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap features">
+    <div class="feature">
+      <h2>Three kinds of check</h2>
+      <p>HTTP and HTTPS with the expected status codes and an optional keyword in the page, TCP for any port, and ping.</p>
+    </div>
+    <div class="feature">
+      <h2>No false alarms from one bad route</h2>
+      <p>When a check runs from two or more regions, a site counts as down only when two of them agree, and only after the failures you choose (2 in a row by default).</p>
+    </div>
+    <div class="feature">
+      <h2>Certificate warnings</h2>
+      <p>Every HTTPS check reads the certificate’s expiry date and alerts you before it runs out.</p>
+    </div>
+    <div class="feature">
+      <h2>Response time history</h2>
+      <p>Each check’s response time and uptime are charted per region, with every incident: when it started, how long it lasted and what the error was.</p>
+    </div>
+    <div class="feature">
+      <h2>Status page on your domain</h2>
+      <p>Publish the checks you choose on a public page at status.yourcompany.com. Add a CNAME record and HTTPS is set up for you.</p>
+    </div>
+    <div class="feature">
+      <h2>Uptime without the agent</h2>
+      <p>Only need uptime checks? You don’t have to install anything on your servers.</p>
+    </div>
+  </div>
+</section>
+
+<section class="status-demo">
+  <div class="wrap status-demo-in">
+    <div>
+      <h2 class="section-title">A status page your customers can read</h2>
+      <p class="section-lede">The current state at the top, then each service with its uptime over the last day and the last 30 days. It refreshes every minute. No sign-in, and nothing from your dashboard can be reached from it.</p>
+    </div>
+    <div class="mock status-mock" aria-hidden="true">
+      <p class="sm-title">Example Shop status</p>
+      <p class="sm-state"><i class="dot ok"></i>All systems operational</p>
+      <table class="mock-table">
+        <thead><tr><th>Service</th><th>Status</th><th>24 h</th><th>30 days</th></tr></thead>
+        <tbody>
+          <tr><td>Website</td><td>Operational</td><td>100.00%</td><td>100.00%</td></tr>
+          <tr><td>Checkout</td><td>Operational</td><td>100.00%</td><td>99.98%</td></tr>
+          <tr><td>API</td><td>Operational</td><td>100.00%</td><td>100.00%</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+{{template "closing" .}}
+{{end}}

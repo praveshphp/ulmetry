@@ -1,0 +1,89 @@
+{{define "content"}}
+<section class="page-head">
+  <div class="wrap">
+    <h1>Works with the stack you already run.</h1>
+    <p class="lede">A Linux agent for servers and containers, OpenTelemetry for applications, a plugin for WordPress, and the chat tools your team already uses for alerts.</p>
+  </div>
+</section>
+
+<section class="integ">
+  <div class="wrap">
+    <div class="integ-group">
+      <h2>Servers and containers</h2>
+      <dl class="integ-list">
+        <div><dt>Linux hosts</dt><dd>Any distribution on amd64 or arm64. One command installs the agent as a systemd service.</dd></div>
+        <div><dt>Docker</dt><dd>Container metrics, state, health and logs, read from the Docker socket. The agent can also run as a container.</dd></div>
+        <div><dt>Local checks</dt><dd>TCP and HTTP probes from the host itself, for databases and private services.</dd></div>
+      </dl>
+    </div>
+
+    <div class="integ-group">
+      <h2>Web servers and logs</h2>
+      <dl class="integ-list">
+        <div><dt>Nginx</dt><dd>Access logs become APM: requests, errors and latency per route. Add <code>$request_time</code> to the log format for latency.</dd></div>
+        <div><dt>OpenLiteSpeed and LiteSpeed</dt><dd>Access logs, the same way as Nginx.</dd></div>
+        <div><dt>Apache</dt><dd>Combined-format access logs.</dd></div>
+        <div><dt>PHP error logs</dt><dd>Fatal errors with their stack traces kept in one entry.</dd></div>
+        <div><dt>JSON logs</dt><dd>Fields and levels are kept and searchable.</dd></div>
+        <div><dt>Any text log</dt><dd>Wildcard paths, safe across log rotation.</dd></div>
+      </dl>
+    </div>
+
+    <div class="integ-group">
+      <h2>Applications</h2>
+      <dl class="integ-list">
+        <div><dt>WordPress</dt><dd>Our plugin sends page timings, database query counts and PHP errors. It works on shared hosting with no PHP extension. <a href="/download/ulmetry-wordpress.zip">Download the plugin</a>.</dd></div>
+        <div><dt>PHP</dt><dd>Laravel, CakePHP and plain PHP through the OpenTelemetry PHP extension and SDK.</dd></div>
+        <div><dt>Python</dt><dd>Django, Flask, FastAPI and more through OpenTelemetry’s automatic instrumentation.</dd></div>
+        <div><dt>OpenTelemetry</dt><dd>Traces and logs over OTLP by gRPC or HTTP, from Node.js, Go, Java, .NET, Ruby or any other SDK.</dd></div>
+      </dl>
+    </div>
+
+    <div class="integ-group">
+      <h2>Alerts</h2>
+      <dl class="integ-list">
+        <div><dt>Slack</dt><dd>Incoming webhooks.</dd></div>
+        <div><dt>Telegram</dt><dd>A bot posts to your chat or group.</dd></div>
+        <div><dt>Discord</dt><dd>Channel webhooks.</dd></div>
+        <div><dt>Email</dt><dd>Any list of addresses.</dd></div>
+        <div><dt>Webhooks</dt><dd>Signed JSON, for paging tools and your own scripts.</dd></div>
+      </dl>
+    </div>
+  </div>
+</section>
+
+<section class="steps">
+  <div class="wrap setup-snips">
+    <div>
+      <h2 class="section-title">PHP with OpenTelemetry</h2>
+      <pre class="cmd"><code>pecl install opentelemetry
+composer require open-telemetry/sdk open-telemetry/exporter-otlp \
+  open-telemetry/opentelemetry-auto-pdo
+
+OTEL_PHP_AUTOLOAD_ENABLED=true
+OTEL_SERVICE_NAME=my-shop
+OTEL_TRACES_EXPORTER=otlp
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+OTEL_EXPORTER_OTLP_ENDPOINT={{.IngestURL}}
+OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer ulm_YOUR_KEY</code></pre>
+    </div>
+    <div>
+      <h2 class="section-title">APM from Nginx access logs</h2>
+      <pre class="cmd"><code># nginx.conf: request time at the end of the line
+log_format timed '$remote_addr - $remote_user [$time_local] '
+  '"$request" $status $body_bytes_sent '
+  '"$http_referer" "$http_user_agent" $request_time';
+access_log /var/log/nginx/access.log timed;
+
+# /etc/ulmetry/agent.yaml (or Setup → Server agent)
+logs:
+  files:
+    - path: /var/log/nginx/access.log
+      service: shop
+      parser: access</code></pre>
+    </div>
+  </div>
+</section>
+
+{{template "closing" .}}
+{{end}}

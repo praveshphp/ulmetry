@@ -1,0 +1,38 @@
+{{/* Pieces shared by several pages. */}}
+
+{{define "cta-button"}}{{if .SignedIn}}<a class="btn btn-primary" href="/">Open your dashboard</a>{{else}}{{with .CTA}}<a class="btn btn-primary" href="{{.Href}}">{{.Label}}</a>{{end}}{{end}}{{end}}
+
+{{define "install-steps"}}
+<section class="steps">
+  <div class="wrap">
+    <h2 class="section-title">From sign-up to your first chart in about two minutes</h2>
+    <ol class="step-list">
+      <li>
+        <h3>Create your account</h3>
+        <p>You get an organisation, an ingest key and sensible default alerts.{{if .TrialDays}} No card for the {{.TrialDays}}-day trial.{{end}}</p>
+      </li>
+      <li>
+        <h3>Run one command on each server</h3>
+        <p>The installer adds the agent as a systemd service with its own user and a 96 MB memory cap.</p>
+        <pre class="cmd"><code>curl -sSL {{.IngestURL}}/install.sh | sudo sh -s ulm_YOUR_KEY</code></pre>
+      </li>
+      <li>
+        <h3>Watch the data arrive</h3>
+        <p>The host shows up within 10 seconds. Pick log files and APM routes in the dashboard; agents apply them without a restart.</p>
+      </li>
+    </ol>
+  </div>
+</section>
+{{end}}
+
+{{define "closing"}}
+<section class="closing">
+  <div class="wrap closing-in">
+    <h2>Know what your servers are doing.</h2>
+    <div class="actions">
+      {{template "cta-button" .}}
+      <a class="btn btn-ghost" href="/pricing">See pricing</a>
+    </div>
+  </div>
+</section>
+{{end}}

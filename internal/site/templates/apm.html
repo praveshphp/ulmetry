@@ -1,0 +1,72 @@
+{{define "content"}}
+<section class="page-head product-head">
+  <div class="wrap product-head-in">
+    <div>
+      <p class="crumb"><a href="/product/apm" aria-current="page">APM and traces</a></p>
+      <h1>Know which endpoint is slow, and why.</h1>
+      <p class="lede">Requests, errors and latency for every route of every service. Start from the access logs you already have, then add OpenTelemetry to see inside each request.</p>
+      <div class="actions">{{template "cta-button" .}}<a class="btn btn-quiet" href="/integrations">Set up PHP, Python and more</a></div>
+    </div>
+    {{template "mock-trace"}}
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap two-step">
+    <div class="step-card">
+      <h2>Without touching your code</h2>
+      <p>Point the agent at your Nginx, OpenLiteSpeed or Apache access log. Every line becomes request counts, 4xx and 5xx rates and p50, p95 and p99 latency per route. URLs are grouped for you: <code>/post/123</code> becomes <code>/post/:id</code>.</p>
+    </div>
+    <div class="step-card">
+      <h2>With OpenTelemetry</h2>
+      <p>Send traces from PHP, Python, Node.js, Go, Java or anything with an OpenTelemetry SDK. Each request becomes a waterfall of database queries, cache calls and calls to your other services.</p>
+    </div>
+  </div>
+</section>
+
+<section class="detail">
+  <div class="wrap features">
+    <div class="feature">
+      <h2>Endpoints sorted by time spent</h2>
+      <p>The routes that cost you the most server time come first, so the worth-fixing ones are at the top.</p>
+    </div>
+    <div class="feature">
+      <h2>Keeps the traces that matter</h2>
+      <p>Every request is counted, but stored traces are chosen after the request ends: all errors, all requests slower than their route’s usual p95, and a sample of the rest.</p>
+    </div>
+    <div class="feature">
+      <h2>Follows requests across services</h2>
+      <p>A slow checkout that waits on the payments service shows up on both services’ pages, linked to the same trace.</p>
+    </div>
+    <div class="feature">
+      <h2>Trace to logs</h2>
+      <p>Open the log lines written during a trace, or jump from a log line to its trace.</p>
+    </div>
+    <div class="feature">
+      <h2>Alerts per endpoint</h2>
+      <p>Alert on the error rate or p95 latency of one route or a whole service.</p>
+    </div>
+    <div class="feature">
+      <h2>One address for everything</h2>
+      <p>Agents and OpenTelemetry use the same address over HTTPS, by gRPC or HTTP, so there’s no extra port to open.</p>
+    </div>
+  </div>
+</section>
+
+<section class="steps">
+  <div class="wrap">
+    <h2 class="section-title">Tracing a Python app</h2>
+    <pre class="cmd"><code>pip install opentelemetry-distro opentelemetry-exporter-otlp
+opentelemetry-bootstrap -a install
+
+OTEL_SERVICE_NAME=my-api \
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf \
+OTEL_EXPORTER_OTLP_ENDPOINT={{.IngestURL}} \
+OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer ulm_YOUR_KEY" \
+opentelemetry-instrument python app.py</code></pre>
+    <p class="fine">PHP, WordPress, Laravel and other languages are on the <a href="/integrations">integrations page</a>.</p>
+  </div>
+</section>
+
+{{template "closing" .}}
+{{end}}

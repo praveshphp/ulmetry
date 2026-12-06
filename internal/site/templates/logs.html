@@ -1,0 +1,58 @@
+{{define "content"}}
+<section class="page-head product-head">
+  <div class="wrap product-head-in">
+    <div>
+      <p class="crumb"><a href="/product/logs" aria-current="page">Logs</a></p>
+      <h1>Find the line that explains the outage.</h1>
+      <p class="lede">Ship log files and container logs as they’re written, search a week of them in milliseconds, and follow them live while you deploy.</p>
+      <div class="actions">{{template "cta-button" .}}<a class="btn btn-quiet" href="/integrations">Supported log formats</a></div>
+    </div>
+    {{template "mock-logs"}}
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap features">
+    <div class="feature">
+      <h2>Search that keeps up</h2>
+      <p>Search by whole words, or put an exact phrase in quotes. A rare word across 3 million lines from the last 7 days came back in 46 ms at p95 in our benchmarks.</p>
+    </div>
+    <div class="feature">
+      <h2>Live tail</h2>
+      <p>Press Go live and new lines stream in as they’re written, filtered by host, service or level.</p>
+    </div>
+    <div class="feature">
+      <h2>Stack traces stay together</h2>
+      <p>PHP fatal errors and their stack traces become one entry, not twenty. JSON logs keep their fields and level.</p>
+    </div>
+    <div class="feature">
+      <h2>Logs next to traces</h2>
+      <p>Lines that carry a trace ID link to that trace, and every trace can show its log lines.</p>
+    </div>
+    <div class="feature">
+      <h2>Private data scrubbed</h2>
+      <p>Email addresses and tokens are replaced before anything is stored. Turn on IP address and card number scrubbing per organisation.</p>
+    </div>
+    <div class="feature">
+      <h2>Alerts on log lines</h2>
+      <p>Alert when a search matches too often, like more than 10 “Fatal error” lines in 5 minutes.</p>
+    </div>
+  </div>
+</section>
+
+<section class="detail">
+  <div class="wrap detail-in">
+    <h2 class="section-title">Where logs come from</h2>
+    <ul class="ticks">
+      <li>Any log file, with wildcards, from rotation-safe tailing</li>
+      <li>Docker container output, labelled by container and service</li>
+      <li>Nginx, OpenLiteSpeed and Apache access logs</li>
+      <li>PHP error logs, with stack traces joined</li>
+      <li>JSON application logs</li>
+      <li>OpenTelemetry logs from your apps</li>
+    </ul>
+  </div>
+</section>
+
+{{template "closing" .}}
+{{end}}

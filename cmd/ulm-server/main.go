@@ -140,9 +140,15 @@ func cmdServe(args []string) error {
 	ingestDomain := fs.String("ingest-domain", os.Getenv("ULM_INGEST_DOMAIN"), "data intake name, e.g. ingest.example.com; only agents, OTLP and the installer are served there (env ULM_INGEST_DOMAIN)")
 	trustProxy := fs.Bool("trust-proxy", os.Getenv("ULM_TRUST_PROXY") == "1", "behind a reverse proxy: take client IPs (for login rate limits) from X-Forwarded-For (env ULM_TRUST_PROXY=1)")
 	statusDomain := fs.String("status-domain", os.Getenv("ULM_STATUS_DOMAIN"), "shared name for public status pages, e.g. status.example.com (/<org>); customers point their own status domain here with a CNAME (env ULM_STATUS_DOMAIN)")
+	sitePages := fs.String("site", os.Getenv("ULM_SITE"), "public pages at /, /pricing, /product/...: on or off; default on with -saas (env ULM_SITE)")
 	region := fs.String("region", env("ULM_REGION", "main"), "name of this server's own uptime probe region, shown next to other probes' regions (env ULM_REGION)")
 	debug := fs.Bool("debug", false, "debug logging")
 	fs.Parse(args)
+	switch *sitePages {
+	case "", "on", "off":
+	default:
+		return fmt.Errorf("-site must be on or off (got %q)", *sitePages)
+	}
 	switch *signup {
 	case "", "off", "invite", "open":
 	default:
@@ -172,7 +178,7 @@ func cmdServe(args []string) error {
 		TraceRetention: *traceRetention, TraceSampleRate: *sampleRate, OTLPGRPCListen: *otlpGRPC, OTLPHTTPListen: *otlpHTTP,
 		BackupDir: *backupDir, BackupEvery: *backupEvery, BackupKeep: *backupKeep,
 		TLS:    server.TLSOptions{Domains: splitList(*tlsDomains), Email: *tlsEmail, CertFile: *tlsCert, KeyFile: *tlsKey, HTTPListen: *httpListen},
-		Signup: *signup, SaaS: *saas, AppDomain: *appDomain, IngestDomain: *ingestDomain, TrustProxy: *trustProxy,
+		Signup: *signup, SaaS: *saas, Site: *sitePages, AppDomain: *appDomain, IngestDomain: *ingestDomain, TrustProxy: *trustProxy,
 		StatusDomain: *statusDomain, Region: *region,
 		// Billing keys are secrets: environment only, never flags (flags show in ps).
 		StripeKey: os.Getenv("ULM_STRIPE_SECRET_KEY"), StripeWebhookSecret: os.Getenv("ULM_STRIPE_WEBHOOK_SECRET"), StripeAPI: os.Getenv("ULM_STRIPE_API"),

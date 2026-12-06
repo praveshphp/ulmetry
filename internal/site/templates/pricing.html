@@ -1,0 +1,114 @@
+{{define "content"}}
+<section class="page-head">
+  <div class="wrap">
+    <h1>Pay for the servers you watch, not for seats.</h1>
+    <p class="lede">Every plan includes every feature and as many team members as you like. You pay a monthly fee plus what you send above the included amounts.</p>
+  </div>
+</section>
+
+<section class="plans-sec">
+  <div class="wrap">
+    {{with .Pricing}}{{if .Plans}}
+    <div class="plans">
+      {{range .Plans}}
+      <article class="plan plan-{{.Kind}}">
+        <h2>{{.Name}}</h2>
+        <p class="price"><span class="amount">{{.Headline}}</span>{{if .Per}} <span class="per">{{.Per}}</span>{{end}}</p>
+        <ul class="plan-lines">
+          {{range .Lines}}<li>{{.}}</li>{{end}}
+          {{if .Retention}}<li>{{.Retention}}</li>{{end}}
+        </ul>
+        {{if eq .Kind "paid"}}
+        <a class="btn btn-primary" href="{{if $.SignedIn}}/settings/billing{{else if $.SignupOpen}}/signup{{else}}/login{{end}}">{{if $.SignedIn}}Choose {{.Name}} in Billing{{else}}Start with {{.Name}}{{end}}</a>
+        {{else}}
+        {{template "cta-button" $}}
+        {{end}}
+      </article>
+      {{end}}
+      <article class="plan plan-self">
+        <h2>Self-hosted</h2>
+        <p class="price"><span class="amount">Your server</span></p>
+        <ul class="plan-lines">
+          <li>The same software as one binary</li>
+          <li>Data stays on your machine</li>
+          <li>Limits and retention set by you</li>
+        </ul>
+        <a class="btn btn-quiet" href="/self-hosted">Self-hosting guide</a>
+      </article>
+    </div>
+    {{else}}
+    <p class="empty">Plans are being prepared. <a href="/login">Sign in</a> or come back soon.</p>
+    {{end}}
+
+    {{if .Estimator}}
+    <form class="estimate" id="estimate" aria-labelledby="est-title" onsubmit="return false">
+      <h2 id="est-title">Estimate your monthly bill</h2>
+      <div class="est-fields">
+        <label>Hosts <input type="number" name="hosts" min="0" max="10000" value="5" inputmode="numeric"></label>
+        <label>Logs per month, GB <input type="number" name="logs" min="0" max="100000" value="20" inputmode="decimal"></label>
+        <label>Trace spans per month, millions <input type="number" name="spans" min="0" max="100000" value="5" inputmode="decimal"></label>
+      </div>
+      <ul class="est-out" aria-live="polite">
+        {{range .Plans}}{{if eq .Kind "paid"}}
+        <li data-plan data-name="{{.Name}}" data-sym="{{.Symbol}}" data-monthly="{{.Monthly}}"
+            data-host="{{.PerHost}}" data-inc-host="{{.IncHosts}}"
+            data-gb="{{.PerLogGB}}" data-inc-gb="{{.IncLogGB}}"
+            data-spans="{{.PerMillionSpans}}" data-inc-spans="{{.IncMillionSpans}}">
+          <span class="est-name">{{.Name}}</span> <output>…</output>
+        </li>
+        {{end}}{{end}}
+      </ul>
+      <p class="fine">Hosts count when they reported in the last day. Usage is measured daily and billed monthly through Stripe; taxes may apply.</p>
+    </form>
+    {{end}}
+    {{end}}
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <h2 class="section-title">In every plan</h2>
+    <ul class="included">
+      <li><b>Host and container metrics</b> every 10 seconds</li>
+      <li><b>Log search</b> by word or exact phrase, and live tail</li>
+      <li><b>APM</b> from access logs and OpenTelemetry traces</li>
+      <li><b>Uptime checks</b> over HTTP, TCP and ping, from several regions</li>
+      <li><b>Public status page</b>, on your own domain if you like</li>
+      <li><b>Alerts</b> to Slack, Telegram, Discord, email and webhooks</li>
+      <li><b>Custom dashboards</b> with any metric</li>
+      <li><b>Unlimited team members</b> with roles and two-factor sign-in</li>
+      <li><b>Sensitive data scrubbing</b> for emails and tokens in logs</li>
+    </ul>
+  </div>
+</section>
+
+<section class="faq">
+  <div class="wrap faq-in">
+    <h2 class="section-title">Questions</h2>
+    <div class="faq-list">
+      <details>
+        <summary>What happens when the trial ends?</summary>
+        <p>Your data stops being accepted until you choose a plan under Settings → Billing. Data you already sent stays until its normal retention ends, and we email you a week and a day before the trial ends.</p>
+      </details>
+      <details>
+        <summary>What counts as a host?</summary>
+        <p>A machine running the Ulmetry agent that reported in the last day. Containers on that machine are included. Apps that only send OpenTelemetry traces don’t count as hosts.</p>
+      </details>
+      <details>
+        <summary>What if I send more than my plan allows?</summary>
+        <p>On paid plans, extra hosts, log gigabytes and spans are billed at the prices above. Limits on free plans drop the extra data, and the dashboard shows how much was dropped.</p>
+      </details>
+      <details>
+        <summary>Can I keep sensitive data out of my logs?</summary>
+        <p>Yes. Email addresses and tokens are scrubbed from logs and traces before they are stored, by default. You can also scrub IP addresses and card numbers, under Settings.</p>
+      </details>
+      <details>
+        <summary>How do I cancel?</summary>
+        <p>Open Settings → Billing → Manage billing and cancel there. Your organisation moves back to the default plan when the subscription ends.</p>
+      </details>
+    </div>
+  </div>
+</section>
+
+{{template "closing" .}}
+{{end}}

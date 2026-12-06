@@ -1,0 +1,74 @@
+{{/* Small, static pictures of the dashboard, drawn in HTML so they stay
+     sharp, follow the light/dark theme and cost a few hundred bytes.
+     They are decorative (aria-hidden); the text next to them says the same. */}}
+
+{{define "mock-hosts"}}
+<div class="mock" aria-hidden="true">
+  <div class="mock-bar"><b>Hosts</b><span>4 online</span></div>
+  <table class="mock-table">
+    <thead><tr><th>Host</th><th>CPU</th><th>Memory</th><th>Disk</th><th>Containers</th></tr></thead>
+    <tbody>
+      <tr><td><i class="dot ok"></i>web-1</td><td><span class="meter"><span style="width:34%"></span></span>34%</td><td>61%</td><td>48%</td><td>6</td></tr>
+      <tr><td><i class="dot ok"></i>web-2</td><td><span class="meter"><span style="width:29%"></span></span>29%</td><td>58%</td><td>47%</td><td>6</td></tr>
+      <tr><td><i class="dot warn"></i>db-1</td><td><span class="meter warn"><span style="width:82%"></span></span>82%</td><td>74%</td><td>88%</td><td>1</td></tr>
+      <tr><td><i class="dot ok"></i>worker-1</td><td><span class="meter"><span style="width:12%"></span></span>12%</td><td>33%</td><td>21%</td><td>3</td></tr>
+    </tbody>
+  </table>
+</div>
+{{end}}
+
+{{define "mock-logs"}}
+<div class="mock" aria-hidden="true">
+  <div class="mock-bar"><b>Logs</b><span class="mock-search">"Fatal error" service:shop</span></div>
+  <ul class="mock-logs">
+    <li><time>09:41:07</time><em class="lv err">error</em><span>PHP Fatal error: Maximum execution time of 30 seconds exceeded in /var/www/shop/src/Orders.php on line 212</span></li>
+    <li class="indent"><span>#0 /var/www/shop/src/Checkout.php(88): Orders-&gt;totals()</span></li>
+    <li><time>09:41:06</time><em class="lv warn">warn</em><span>slow query 1.62 s: SELECT … FROM order_items WHERE order_id = ?</span></li>
+    <li><time>09:41:05</time><em class="lv info">info</em><span>POST /checkout 200 1.81 s trace_id=4bf92f35…</span></li>
+    <li><time>09:41:04</time><em class="lv info">info</em><span>GET /product/blue-mug 200 0.09 s</span></li>
+  </ul>
+</div>
+{{end}}
+
+{{define "mock-trace"}}
+<div class="mock" aria-hidden="true">
+  <div class="mock-bar"><b>POST /checkout</b><span>1.82 s, 14 spans</span></div>
+  <ul class="mock-wf">
+    <li><span class="wf-name">shop: POST /checkout</span><span class="wf-track"><span class="wf-span" style="left:0;width:100%"></span></span><span class="wf-ms">1820 ms</span></li>
+    <li class="d1"><span class="wf-name">Redis GET cart:81</span><span class="wf-track"><span class="wf-span" style="left:2%;width:2%"></span></span><span class="wf-ms">3 ms</span></li>
+    <li class="d1"><span class="wf-name">MySQL SELECT order_items</span><span class="wf-track"><span class="wf-span slow" style="left:5%;width:88%"></span></span><span class="wf-ms">1604 ms</span></li>
+    <li class="d1"><span class="wf-name">payments: POST /charge</span><span class="wf-track"><span class="wf-span" style="left:93%;width:6%"></span></span><span class="wf-ms">112 ms</span></li>
+    <li class="d2"><span class="wf-name">payments: INSERT charges</span><span class="wf-track"><span class="wf-span" style="left:95%;width:2%"></span></span><span class="wf-ms">9 ms</span></li>
+  </ul>
+</div>
+{{end}}
+
+{{define "mock-uptime"}}
+<div class="mock" aria-hidden="true">
+  <div class="mock-bar"><b>Uptime</b><span>3 regions</span></div>
+  <table class="mock-table">
+    <thead><tr><th>Check</th><th>Response</th><th>24 h</th><th>30 days</th></tr></thead>
+    <tbody>
+      <tr><td><i class="dot ok"></i>shop.example.com</td><td><span class="spark"><i style="height:40%"></i><i style="height:35%"></i><i style="height:45%"></i><i style="height:90%"></i><i style="height:38%"></i><i style="height:36%"></i></span>212 ms</td><td>100%</td><td>99.97%</td></tr>
+      <tr><td><i class="dot ok"></i>api.example.com</td><td><span class="spark"><i style="height:25%"></i><i style="height:28%"></i><i style="height:22%"></i><i style="height:26%"></i><i style="height:24%"></i><i style="height:27%"></i></span>96 ms</td><td>100%</td><td>100%</td></tr>
+      <tr><td><i class="dot bad"></i>mail.example.com:587</td><td><span class="spark"><i style="height:30%"></i><i style="height:32%"></i><i style="height:31%"></i><i class="gap"></i><i class="gap"></i><i class="gap"></i></span>timeout</td><td>98.61%</td><td>99.62%</td></tr>
+    </tbody>
+  </table>
+  <p class="mock-note">The TLS certificate for shop.example.com expires in 21 days.</p>
+</div>
+{{end}}
+
+{{define "mock-alert"}}
+<div class="mock" aria-hidden="true">
+  <div class="mock-bar"><b>#ops</b><span>09:42</span></div>
+  <div class="mock-msg">
+    <p class="msg-head"><i class="dot bad"></i><b>Firing: Checkout latency</b></p>
+    <p>p95 of POST /checkout (shop) is 1.8 s, above 1 s for 1 minute.</p>
+    <p class="msg-links"><span>Open in Ulmetry</span></p>
+  </div>
+  <div class="mock-msg resolved">
+    <p class="msg-head"><i class="dot ok"></i><b>Resolved: Checkout latency</b></p>
+    <p>Back to 140 ms at 09:47, after 6 minutes.</p>
+  </div>
+</div>
+{{end}}

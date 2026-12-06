@@ -1,0 +1,127 @@
+{{define "content"}}
+<section class="hero">
+  <div class="wrap">
+    <h1 class="hero-title">See why your site is slow before your customers tell you.</h1>
+    <div class="hero-sub">
+      <p class="lede">Ulmetry puts your servers’ metrics, logs, request traces and uptime on one fast screen. One small agent per Linux host, OpenTelemetry for your apps, and alerts to Slack, Telegram, Discord or email.</p>
+      <div class="actions">
+        {{template "cta-button" .}}
+        <a class="btn btn-quiet" href="/self-hosted">Run it on your own server</a>
+      </div>
+    </div>
+  </div>
+
+  <figure class="incident wrap">
+    <div class="incident-frame">
+      <div class="lane-labels" aria-hidden="true">
+        <span style="top:8%">p95 latency, POST /checkout</span>
+        <span style="top:60%">Error log lines</span>
+        <span style="top:74.5%">Uptime, shop.example.com</span>
+      </div>
+      {{template "trace-chart"}}
+    </div>
+    <figcaption>
+      <ol class="incident-steps">
+        <li><time>09:41</time> Checkout p95 jumps from 140 ms to 1.8 s.</li>
+        <li><time>09:42</time> The latency alert reaches #ops in Slack.</li>
+        <li><time>09:44</time> A trace shows 1.6 s spent in one SQL query.</li>
+        <li><time>09:47</time> After a rollback, p95 is back to 140 ms.</li>
+      </ol>
+    </figcaption>
+  </figure>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <h2 class="section-title">One agent, one dashboard, five jobs</h2>
+    <p class="section-lede">Most small teams glue together a metrics tool, a log tool, an uptime service and a pager. Ulmetry does all five, and the parts link to each other: a slow endpoint opens its traces, a trace opens its log lines.</p>
+
+    <div class="tour">
+      <article class="tour-row">
+        <div class="tour-text">
+          <h3>Infrastructure</h3>
+          <p>CPU, memory, disk, network and every Docker container on each host, every 10 seconds. The agent reads <code>/proc</code> directly and uses about 15 MB of memory.</p>
+          <a class="more" href="/product/infrastructure">Infrastructure monitoring</a>
+        </div>
+        {{template "mock-hosts"}}
+      </article>
+
+      <article class="tour-row">
+        <div class="tour-text">
+          <h3>Logs</h3>
+          <p>Log files and container logs, shipped as they’re written. PHP stack traces stay in one entry. Search a week of logs by word or exact phrase, or watch them live.</p>
+          <a class="more" href="/product/logs">Log management</a>
+        </div>
+        {{template "mock-logs"}}
+      </article>
+
+      <article class="tour-row">
+        <div class="tour-text">
+          <h3>APM and traces</h3>
+          <p>Requests per minute, errors and p95 latency per endpoint, straight from your Nginx or OpenLiteSpeed access logs with no code changes. Add OpenTelemetry and every slow request comes with its trace.</p>
+          <a class="more" href="/product/apm">APM and tracing</a>
+        </div>
+        {{template "mock-trace"}}
+      </article>
+
+      <article class="tour-row">
+        <div class="tour-text">
+          <h3>Uptime and status pages</h3>
+          <p>HTTP, TCP and ping checks from more than one region, certificate expiry warnings, and a public status page on your own domain.</p>
+          <a class="more" href="/product/uptime">Uptime monitoring</a>
+        </div>
+        {{template "mock-uptime"}}
+      </article>
+
+      <article class="tour-row">
+        <div class="tour-text">
+          <h3>Alerts</h3>
+          <p>Sensible rules are on from the first minute: host down, disk filling, high CPU, site down, certificate expiring. Add your own on any metric, log search or endpoint.</p>
+          <a class="more" href="/product/alerts">Alerts</a>
+        </div>
+        {{template "mock-alert"}}
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="specs">
+  <div class="wrap specs-in">
+    <div>
+      <h2 class="section-title">Fast on a small server</h2>
+      <p class="section-lede">Ulmetry is two Go programs with the storage built in. No Postgres, Redis or Elasticsearch to run. These are results from our benchmark suite, not targets.</p>
+    </div>
+    <table class="spec-table">
+      <caption class="sr">Measured performance</caption>
+      <tbody>
+        <tr><th scope="row">Agent memory and CPU</th><td>14.8 MB, 0.2% of one core</td></tr>
+        <tr><th scope="row">Search a week of logs (3 million lines)</th><td>46 ms at p95</td></tr>
+        <tr><th scope="row">Load a 24-hour chart</th><td>2.2 ms at p95</td></tr>
+        <tr><th scope="row">Find a trace by ID among 200,000</th><td>3.6 ms</td></tr>
+        <tr><th scope="row">Server memory with 20 hosts reporting</th><td>37 MB</td></tr>
+        <tr><th scope="row">Disk per host per month</th><td>about 75 MB</td></tr>
+        <tr><th scope="row">Ingest on one server</th><td>1 million metric samples or 2 million log lines a second</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+{{template "install-steps" .}}
+
+<section class="choice">
+  <div class="wrap choice-in">
+    <div class="choice-col">
+      <h2>Hosted by us</h2>
+      <p>Sign up, paste one command on each server, and you’re done. We run the storage, backups and upgrades, and probes in more than one region check your sites.</p>
+      {{template "cta-button" .}}
+    </div>
+    <div class="choice-col">
+      <h2>On your own server</h2>
+      <p>The same software as one binary on a machine you control. Your metrics and logs never leave it. Built-in HTTPS, backups and a single SQLite file for settings.</p>
+      <a class="btn btn-quiet" href="/self-hosted">Self-hosting guide</a>
+    </div>
+  </div>
+</section>
+
+{{template "closing" .}}
+{{end}}

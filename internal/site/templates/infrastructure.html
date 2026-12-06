@@ -1,0 +1,61 @@
+{{define "content"}}
+<section class="page-head product-head">
+  <div class="wrap product-head-in">
+    <div>
+      <p class="crumb"><a href="/product/infrastructure" aria-current="page">Infrastructure</a></p>
+      <h1>Every host and container, every 10 seconds.</h1>
+      <p class="lede">CPU, memory, disk, network and Docker containers for each Linux server, from an agent small enough to forget about.</p>
+      <div class="actions">{{template "cta-button" .}}<a class="btn btn-quiet" href="/integrations">What it connects to</a></div>
+    </div>
+    {{template "mock-hosts"}}
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap features">
+    <div class="feature">
+      <h2>A tiny agent</h2>
+      <p>Written in Go, it reads <code>/proc</code> and <code>/sys</code> directly instead of running other programs. We measured 14.8 MB of memory and 0.2% of one CPU core. It runs as its own user with a read-only filesystem.</p>
+    </div>
+    <div class="feature">
+      <h2>Docker without extra setup</h2>
+      <p>When the Docker socket is there, every container’s CPU, memory, network and restarts are collected too. Charts follow the container name and Compose service, so redeploys keep their history.</p>
+    </div>
+    <div class="feature">
+      <h2>Nothing lost when the network drops</h2>
+      <p>The agent queues data in memory, then on disk (up to 200 MB), and sends it in order when the connection comes back.</p>
+    </div>
+    <div class="feature">
+      <h2>Checks from inside the server</h2>
+      <p>Probe ports and URLs that aren’t public, like MySQL on 127.0.0.1:3306 or an internal health page, and alert when they stop answering.</p>
+    </div>
+    <div class="feature">
+      <h2>Long history at low cost</h2>
+      <p>Raw data is rolled up into 1-minute and 1-hour averages, so a year of charts loads as fast as an hour. About 75 MB of disk per host per month.</p>
+    </div>
+    <div class="feature">
+      <h2>Configured from the dashboard</h2>
+      <p>Choose log files, local checks and APM routes for all hosts or one. Agents pick up changes within 10 seconds, without a restart.</p>
+    </div>
+  </div>
+</section>
+
+<section class="detail">
+  <div class="wrap detail-in">
+    <h2 class="section-title">What each host page shows</h2>
+    <ul class="ticks">
+      <li>CPU use and load average</li>
+      <li>Memory, swap and page cache</li>
+      <li>Disk space, inodes and I/O per mount and device</li>
+      <li>Network traffic and errors per interface</li>
+      <li>Containers with state, health, image and restarts</li>
+      <li>Results of the host’s local checks</li>
+      <li>Running and blocked processes</li>
+      <li>Online or offline, with an alert after 2 minutes of silence</li>
+    </ul>
+  </div>
+</section>
+
+{{template "install-steps" .}}
+{{template "closing" .}}
+{{end}}
