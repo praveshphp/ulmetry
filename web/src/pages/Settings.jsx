@@ -6,13 +6,17 @@ import { api } from '../api.js';
 import { Badge } from '../components/Form.jsx';
 import { fmtBytes, fmtDateTime } from '../format.js';
 import { navigate } from '../router.jsx';
+import { SelfHostTab } from './Licensing.jsx';
 
 const ROLES = [['owner', 'Owner'], ['admin', 'Admin'], ['viewer', 'Viewer']];
 const roleLabel = Object.fromEntries(ROLES);
 
 export function Settings({ me, tab = 'org', onMe, onUnauthorized }) {
   const canWrite = me.user.role === 'owner' || me.user.role === 'admin';
-  const tabs = [['org', 'Organisation'], ['members', 'Members'], ...(canWrite ? [['keys', 'API keys']] : []), ['billing', 'Billing'], ['account', 'My account']];
+  // Self-hosted licence keys are sold on app.aivapour.com, to owners.
+  const selfHost = me.licensing === 'issuer' && me.user.role === 'owner';
+  const tabs = [['org', 'Organisation'], ['members', 'Members'], ...(canWrite ? [['keys', 'API keys']] : []), ['billing', 'Billing'],
+    ...(selfHost ? [['selfhost', 'Self-hosted']] : []), ['account', 'My account']];
   const noOrg = !me.org;
   return (
     <>
@@ -27,6 +31,7 @@ export function Settings({ me, tab = 'org', onMe, onUnauthorized }) {
       {tab === 'members' && !noOrg && <MembersTab me={me} canWrite={canWrite} onUnauthorized={onUnauthorized} />}
       {tab === 'keys' && canWrite && <KeysTab onUnauthorized={onUnauthorized} />}
       {tab === 'billing' && !noOrg && <BillingTab me={me} onUnauthorized={onUnauthorized} />}
+      {tab === 'selfhost' && selfHost && !noOrg && <SelfHostTab me={me} onUnauthorized={onUnauthorized} />}
       {tab === 'account' && <AccountTab me={me} onMe={onMe} />}
     </>
   );

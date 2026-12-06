@@ -89,8 +89,8 @@ function App() {
   const apmMatch = path.match(/^\/apm(?:\/(.+))?$/);
   const traceMatch = path.match(/^\/traces\/([0-9a-fA-F]{32})$/);
   const dashMatch = path.match(/^\/dashboards(?:\/(\d+))?$/);
-  const settingsMatch = path.match(/^\/settings(?:\/(members|keys|billing|account))?$/);
-  const adminMatch = path.match(/^\/admin(?:\/(plans|users|probes|legal|launch|server))?$/);
+  const settingsMatch = path.match(/^\/settings(?:\/(members|keys|billing|selfhost|account))?$/);
+  const adminMatch = path.match(/^\/admin(?:\/(plans|users|license|selfhost|probes|legal|launch|server))?$/);
   // Without an org (removed from it), or while the org demands 2FA the
   // user hasn't set up, only the account page works.
   const blocked = !me.org || me.needs_2fa;
@@ -167,6 +167,8 @@ function OrgSwitcher({ me, onMe }) {
 function Notices({ me }) {
   const out = [];
   const q = me.quota;
+  // Self-hosted server: licence warnings, for super-admins only.
+  if (me.license_notice) out.push(['warning', <>{me.license_notice} <Link href="/admin/license">Open Admin → Licence</Link>.</>]);
   if (!me.org) {
     out.push(['warning', <>You are not a member of any organisation{me.can_create_orgs ? ': create one under Settings, or' : ''} ask for an invitation.</>]);
   } else {

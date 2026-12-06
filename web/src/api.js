@@ -114,6 +114,19 @@ export const api = {
   billing: () => request('GET', '/api/v1/billing'),
   checkout: (plan_id) => request('POST', '/api/v1/billing/checkout', { plan_id }),
   billingPortal: () => request('POST', '/api/v1/billing/portal'),
+
+  // Self-hosted licences: this server's key (self-hosted), or keys sold here (app.aivapour.com).
+  license: () => request('GET', '/api/v1/super/license'),
+  setLicense: (key) => request('PUT', '/api/v1/super/license', { key }),
+  licenseCheckin: () => request('POST', '/api/v1/super/license/checkin'),
+  selfHost: () => request('GET', '/api/v1/selfhost'),
+  selfHostFree: () => request('POST', '/api/v1/selfhost/free'),
+  selfHostCheckout: (hosts, interval) => request('POST', '/api/v1/selfhost/checkout', { hosts, interval }),
+  superSelfHost: () => request('GET', '/api/v1/super/selfhost'),
+  superSaveSelfHostOffer: (o) => request('PUT', '/api/v1/super/selfhost/offer', o),
+  superCreateLicense: (l) => request('POST', '/api/v1/super/selfhost/licenses', l),
+  superEditLicense: (id, l) => request('PATCH', `/api/v1/super/selfhost/licenses/${id}`, l),
+  superLicenseKey: (id) => request('GET', `/api/v1/super/selfhost/licenses/${id}/key`),
   publicStatus: (slug) => request('GET', `/api/v1/public/status/${encodeURIComponent(slug)}`),
 
   // APM (request metrics from access logs; traces from milestone 5).

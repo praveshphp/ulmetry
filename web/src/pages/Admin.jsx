@@ -8,9 +8,13 @@ import { fmtBytes, fmtDateTime } from '../format.js';
 import { navigate } from '../router.jsx';
 import { Server } from './Server.jsx';
 import { AdminLaunch, AdminLegal, AdminProbes } from './AdminLaunch.jsx';
+import { AdminLicense, AdminSelfHost } from './Licensing.jsx';
 
 export function Admin({ me, tab = 'orgs', onUnauthorized }) {
-  const tabs = [['orgs', 'Organisations'], ['plans', 'Plans'], ['users', 'Users'], ['probes', 'Probes'], ['legal', 'Legal'], ['launch', 'Launch'], ['server', 'Server']];
+  // Licence tabs: "Licence" on a self-hosted server, "Self-hosted" (keys
+  // sold to customers) on app.aivapour.com.
+  const lic = me.licensing === 'guard' ? [['license', 'Licence']] : me.licensing === 'issuer' ? [['selfhost', 'Self-hosted']] : [];
+  const tabs = [['orgs', 'Organisations'], ['plans', 'Plans'], ['users', 'Users'], ...lic, ['probes', 'Probes'], ['legal', 'Legal'], ['launch', 'Launch'], ['server', 'Server']];
   return (
     <>
       <div class="page-head"><h1>Admin</h1><span class="muted small">Everything on this server</span></div>
@@ -22,6 +26,8 @@ export function Admin({ me, tab = 'orgs', onUnauthorized }) {
       {tab === 'orgs' && <Orgs onUnauthorized={onUnauthorized} />}
       {tab === 'plans' && <Plans onUnauthorized={onUnauthorized} />}
       {tab === 'users' && <Users me={me} onUnauthorized={onUnauthorized} />}
+      {tab === 'license' && me.licensing === 'guard' && <AdminLicense onUnauthorized={onUnauthorized} />}
+      {tab === 'selfhost' && me.licensing === 'issuer' && <AdminSelfHost onUnauthorized={onUnauthorized} />}
       {tab === 'probes' && <AdminProbes onUnauthorized={onUnauthorized} />}
       {tab === 'legal' && <AdminLegal onUnauthorized={onUnauthorized} />}
       {tab === 'launch' && <AdminLaunch onUnauthorized={onUnauthorized} />}
