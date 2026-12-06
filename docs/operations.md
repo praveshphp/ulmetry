@@ -116,7 +116,7 @@ The server log says `billing mode="stripe (test mode)"` (or `live`).
 
 During a beta, Free and Paid plans run side by side. At launch, **Admin → Plans → Make it a trial…** (on a free plan) turns Free into a trial:
 
-- **New organisations** on it get a trial of the chosen length (30 days by default; we use 60 at launch).
+- **New organisations** on it get a trial of the chosen length (60 days by default).
 - **Existing organisations** on it that have neither a trial nor a subscription get a trial ending after the **notice period** (30 days by default). Organisations that already have a trial keep it; running the switch again changes nothing for them.
 - An optional **upgrade offer** (e.g. a promo code) is shown in the trial banner and in the reminder emails. Change it later under **Admin → Launch**.
 - Every page of an organisation on a trial shows a banner with the days left (a warning in the last week). With SMTP set, owners get reminder emails **30, 7 and 1 days** before the end, once each; extending the trial starts the reminders over. New sign-ups don't get the 30-day email in their first two days.

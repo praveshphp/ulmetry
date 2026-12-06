@@ -328,7 +328,8 @@ function DeleteUser({ email, onDelete }) {
 // TrialSwitch turns a free plan into a trial (public launch): new
 // organisations get the trial length, existing ones a notice period.
 function TrialSwitch({ plan, onDone, onCancel }) {
-  const [f, setF] = useState({ trial_days: 30, notice_days: 30, offer: '' });
+  // 60-day trial at launch (docs/PLAN.md, "Hosted trial and free customers").
+  const [f, setF] = useState({ trial_days: 60, notice_days: 30, offer: '' });
   const n = (k) => (e) => setF({ ...f, [k]: Number(e.target.value) });
   return (
     <form class="card editor" onSubmit={(e) => { e.preventDefault(); onDone(f); }}>
