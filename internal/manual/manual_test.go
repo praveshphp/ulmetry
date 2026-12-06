@@ -85,6 +85,15 @@ func TestAccess(t *testing.T) {
 	if code, _ := get(h, "/docs"); code != http.StatusMovedPermanently {
 		t.Error("/docs should redirect to /docs/")
 	}
+	// Screenshots are served as JPEG to readers, and refused to others.
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/docs/img/hosts.jpg", nil))
+	if w.Code != 200 || w.Header().Get("Content-Type") != "image/jpeg" || w.Body.Len() < 10000 {
+		t.Errorf("image: %d %q %d bytes", w.Code, w.Header().Get("Content-Type"), w.Body.Len())
+	}
+	if code, _ := get(locked, "/docs/img/hosts.jpg"); code != http.StatusForbidden {
+		t.Errorf("image while locked: %d", code)
+	}
 }
 
 // TestEveryPage renders every page and checks that each image and
