@@ -138,3 +138,25 @@ func (a *API) getHost(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, d)
 }
+
+// deleteHost removes a host (owners and admins). Its stored data stays
+// until retention ends; if its agent still runs, it comes back as a new
+// host. Frees its place in the plan's and the licence's host count.
+func (a *API) deleteHost(w http.ResponseWriter, r *http.Request) {
+	sess := sessionFrom(r.Context())
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad host id")
+		return
+	}
+	if err := a.store.DeleteHost(r.Context(), sess.OrgID, id); err != nil {
+		a.notFoundOr(w, err, "host")
+		return
+	}
+	a.hosts.Forget(id)
+	if a.Guard != nil {
+		a.Guard.Refresh(r.Context()) // the licence's host list changed
+	}
+	a.log.Info("host removed", "org_id", sess.OrgID, "host_id", id, "by", sess.UserID)
+	w.WriteHeader(http.StatusNoContent)
+}

@@ -121,3 +121,17 @@ func scanHost(r scanner) (Host, error) {
 	h.LastSeenAt = time.Unix(last, 0)
 	return h, err
 }
+
+// DeleteHost removes a host of an org (its metrics and logs stay until
+// their retention ends). It frees the host's place in plan and licence
+// limits.
+func (s *Store) DeleteHost(ctx context.Context, orgID, hostID int64) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM hosts WHERE id = ? AND org_id = ?`, hostID, orgID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

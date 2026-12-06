@@ -369,3 +369,15 @@ func (r *Registry) check(ctx context.Context, id int64, err error) (int64, error
 	}
 	return id, nil
 }
+
+// Forget drops a host from memory after it was deleted, so its next batch
+// (if its agent still runs) registers it again as a new host.
+func (r *Registry) Forget(hostID int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if e, ok := r.byID[hostID]; ok {
+		delete(r.byMachine, machineKey{e.host.OrgID, e.host.MachineID})
+		delete(r.byID, hostID)
+	}
+	delete(r.dirty, hostID)
+}

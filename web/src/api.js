@@ -99,6 +99,7 @@ export const api = {
   legalDoc: (kind) => request('GET', `/api/v1/legal/${encodeURIComponent(kind)}`),
   hosts: () => request('GET', '/api/v1/hosts'),
   host: (id) => request('GET', `/api/v1/hosts/${encodeURIComponent(id)}`),
+  deleteHost: (id) => request('DELETE', `/api/v1/hosts/${encodeURIComponent(id)}`),
 
   // Uptime checks.
   checks: () => request('GET', '/api/v1/checks'),

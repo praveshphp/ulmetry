@@ -281,3 +281,33 @@ func TestAppendRangeJSONIsValid(t *testing.T) {
 func itoa(v int64) string { return strconv.FormatInt(v, 10) }
 
 type sentMail struct{ to, subject, body string }
+
+func TestDeleteHost(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	now := time.Now()
+	idA, _ := e.reg.Observe(ctx, sqlstore.Host{OrgID: e.orgA, MachineID: "m-a", Hostname: "alpha", IntervalSeconds: 10, LastSeenAt: now})
+	idB, _ := e.reg.Observe(ctx, sqlstore.Host{OrgID: e.orgB, MachineID: "m-b", Hostname: "bravo", IntervalSeconds: 10, LastSeenAt: now})
+	alice := e.login(t, "alice@example.com", "alice-password")
+	viewer := e.login(t, "viewer@example.com", "viewer-password")
+	if code, _, _ := e.call(t, "DELETE", "/api/v1/hosts/"+itoa(idA), viewer, "", nil); code != http.StatusForbidden {
+		t.Errorf("viewer removed a host: %d", code)
+	}
+	if code, _, _ := e.call(t, "DELETE", "/api/v1/hosts/"+itoa(idB), alice, "", nil); code != http.StatusNotFound {
+		t.Errorf("alice removed another org's host: %d", code)
+	}
+	if code, _, _ := e.call(t, "DELETE", "/api/v1/hosts/"+itoa(idA), alice, "", nil); code != http.StatusNoContent {
+		t.Fatalf("remove own host: %d", code)
+	}
+	if n, _ := e.store.CountHosts(ctx, e.orgA); n != 0 {
+		t.Errorf("host still counted: %d", n)
+	}
+	if _, ok := e.reg.Get(e.orgA, idA); ok {
+		t.Error("registry still knows the removed host")
+	}
+	// Its agent reporting again makes it a new host.
+	again, err := e.reg.Observe(ctx, sqlstore.Host{OrgID: e.orgA, MachineID: "m-a", Hostname: "alpha", IntervalSeconds: 10, LastSeenAt: now})
+	if err != nil || again == idA {
+		t.Errorf("re-registration: id %d (old %d), %v", again, idA, err)
+	}
+}

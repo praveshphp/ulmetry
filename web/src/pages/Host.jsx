@@ -7,7 +7,7 @@ import { Chart } from '../components/Chart.jsx';
 import { LogList } from '../components/LogList.jsx';
 import { fmtAgo, fmtBytes, fmtDuration, fmtMs, fmtPercent } from '../format.js';
 import { Badge } from '../components/Form.jsx';
-import { Link } from '../router.jsx';
+import { Link, navigate } from '../router.jsx';
 import { hostStatus } from './Overview.jsx';
 
 const RANGES = [
@@ -100,6 +100,7 @@ export function Host({ id, theme, onUnauthorized }) {
       <Filesystems list={host.filesystems} />
       <Processes list={host.processes} at={host.processes_at} />
       <AgentConfig hostId={Number(id)} status={host.agent_config} />
+      <RemoveHost id={id} name={host.hostname} />
     </>
   );
 }
@@ -286,6 +287,33 @@ function LocalChecks({ list }) {
           ))}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+// RemoveHost deletes the host (owners and admins), e.g. a server that was
+// switched off for good, so it no longer counts against the plan or the
+// licence. Two clicks, no browser dialog.
+function RemoveHost({ id, name }) {
+  const [asking, setAsking] = useState(false);
+  const [error, setError] = useState(null);
+  const remove = async () => {
+    try {
+      await api.deleteHost(id);
+      navigate('/');
+    } catch (e) {
+      setError(e.message);
+      setAsking(false);
+    }
+  };
+  return (
+    <div class="card editor danger-zone">
+      <h2>Remove this host</h2>
+      <p class="muted small">For a server that is gone for good: it stops counting towards your plan or licence. Its stored data stays until it expires. If its agent is still running, it comes back as a new host, so uninstall the agent first.</p>
+      {error && <div class="callout critical">{error}</div>}
+      {asking
+        ? <span class="confirm">Remove {name}? <button class="btn danger" onClick={remove}>Yes, remove</button> <button class="btn ghost" onClick={() => setAsking(false)}>Cancel</button></span>
+        : <button class="btn ghost" onClick={() => setAsking(true)}>Remove host</button>}
     </div>
   );
 }

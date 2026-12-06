@@ -158,6 +158,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	a.registerLicenses(mux)
 	mux.Handle("GET /api/v1/hosts", a.requireSession(a.listHosts))
 	mux.Handle("GET /api/v1/hosts/{id}", a.requireSession(a.getHost))
+	mux.Handle("DELETE /api/v1/hosts/{id}", a.requireWrite(a.deleteHost))
 	mux.Handle("GET /api/v1/metrics/query_range", a.requireSession(a.queryRange))
 	mux.Handle("GET /api/v1/logs/search", a.requireSession(a.logsSearch))
 	mux.Handle("GET /api/v1/logs/histogram", a.requireSession(a.logsHistogram))
