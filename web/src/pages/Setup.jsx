@@ -111,7 +111,7 @@ opentelemetry-instrument python app.py`}</Code>
           <Code>{`ULM_SERVER=${origin} ULM_API_KEY=ulm_YOUR_KEY ./ulm-agent -config /etc/ulmetry/agent.yaml`}</Code>
           <p>On a Linux server, the one-line installer sets up the agent as a systemd service (needs a release build of the server):</p>
           <Code>{`curl -sSL ${origin}/install.sh | sudo sh -s ulm_YOUR_KEY`}</Code>
-          <p class="muted">See <code>deploy/dev/agent.yaml</code> for log files, Docker, APM routes and local checks. Settings below are sent to every agent, so you don’t have to edit files on each server.</p>
+          <p class="muted">Log files, Docker, APM routes and local checks are explained in the manual (<a href="/docs/agents" target="_blank" rel="noopener">Install the agent</a>). Settings below are sent to every agent, so you don’t have to edit files on each server.</p>
         </>}
       </div>
       {tab === 'agent' && <AgentConfig />}

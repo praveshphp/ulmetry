@@ -17,7 +17,7 @@ export function Admin({ me, tab = 'orgs', onUnauthorized }) {
   const tabs = [['orgs', 'Organisations'], ['plans', 'Plans'], ['users', 'Users'], ...lic, ['probes', 'Probes'], ['legal', 'Legal'], ['launch', 'Launch'], ['server', 'Server']];
   return (
     <>
-      <div class="page-head"><h1>Admin</h1><span class="muted small">Everything on this server</span></div>
+      <div class="page-head"><h1>Admin</h1><span class="muted small">Everything on this server · <a href="/docs/" target="_blank" rel="noopener">User manual</a></span></div>
       <div class="tabs" role="tablist">
         {tabs.map(([k, l]) => (
           <button role="tab" aria-selected={tab === k} class={tab === k ? 'on' : ''} onClick={() => navigate(k === 'orgs' ? '/admin' : `/admin/${k}`)}>{l}</button>

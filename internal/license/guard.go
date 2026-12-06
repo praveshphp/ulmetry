@@ -314,7 +314,7 @@ func notice(st Status, now time.Time) string {
 	days := func(t time.Time) int { return int(t.Sub(now).Hours()/24) + 1 }
 	switch st.State {
 	case StateTrial:
-		return fmt.Sprintf("No licence key yet: this server accepts %d host for %d more day(s). Get a free key under Admin → Licence.", TrialHosts, days(st.TrialEndsAt))
+		return fmt.Sprintf("No licence key yet: this server accepts %d host for %d more day(s). Get a key from your Ulmetry provider (free for 1 host) and paste it under Admin → Licence.", TrialHosts, days(st.TrialEndsAt))
 	case StateNoKey:
 		return "No licence key: this server does not accept monitoring data. Add a key under Admin → Licence."
 	case StateExpiring:

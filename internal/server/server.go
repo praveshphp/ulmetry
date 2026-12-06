@@ -27,6 +27,7 @@ import (
 	"github.com/praveshphp/ulmetry/internal/billing"
 	"github.com/praveshphp/ulmetry/internal/hosts"
 	"github.com/praveshphp/ulmetry/internal/ingest"
+	"github.com/praveshphp/ulmetry/internal/manual"
 	"github.com/praveshphp/ulmetry/internal/otlp"
 	"github.com/praveshphp/ulmetry/internal/query"
 	"github.com/praveshphp/ulmetry/internal/quota"
@@ -238,6 +239,27 @@ func Run(ctx context.Context, cfg Config) error {
 	}).Register(mux)
 	agentdist.New(ingestURL(cfg), version.Version).Register(mux) // /install.sh and agent downloads
 	wordpress.Register(mux)                                      // /download/ulmetry-wordpress.zip
+	// The illustrated manual at /docs: super-admins only until it is made
+	// public under Admin → Launch.
+	docs, err := manual.New(manual.Options{
+		Public: func(ctx context.Context) bool {
+			v, _ := store.Setting(ctx, api.SettingDocsPublic)
+			return v == "1"
+		},
+		SuperAdmin: func(r *http.Request) bool {
+			c, err := r.Cookie(api.SessionCookie)
+			if err != nil || c.Value == "" {
+				return false
+			}
+			s, err := sessions.Lookup(r.Context(), c.Value)
+			return err == nil && s.SuperAdmin
+		},
+	})
+	if err != nil {
+		return err
+	}
+	docs.Register(mux)
+
 	var dashboard http.Handler = web.Handler()
 	if cfg.Site == "on" {
 		// The public pages. A signed-out visitor at "/" gets the home page

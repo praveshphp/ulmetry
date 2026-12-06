@@ -210,6 +210,12 @@ export function AdminLaunch({ onUnauthorized }) {
       <p class="muted small">Shown in the trial banner and in the trial reminder emails. Leave empty for none. To turn the Free plan into a trial, use "Make it a trial…" under Plans.</p>
       <input class="input" maxLength={300} value={s.trial_offer} onInput={(e) => setS({ ...s, trial_offer: e.target.value })}
         placeholder="e.g. Use code LAUNCH20 for 20% off your first 3 months." aria-label="Trial upgrade offer" />
+      <h2>User manual</h2>
+      <p class="muted small">The illustrated manual is at <a href="/docs/" target="_blank" rel="noopener">/docs</a>. Until it is public, only super-admins can read it.</p>
+      <div class="check-row">
+        <input id="docs-public" type="checkbox" checked={!!s.docs_public} onChange={(e) => setS({ ...s, docs_public: e.target.checked })} />
+        <label for="docs-public">Public manual: anyone can read /docs (customers, visitors)</label>
+      </div>
       <div class="form-actions"><button class="btn primary" type="submit">Save</button></div>
     </form>
   );

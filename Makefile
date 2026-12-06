@@ -23,7 +23,7 @@ BIN      := bin
 DATA     ?= ./data
 WSL_DISTRO ?= Ubuntu
 
-.PHONY: build build-server build-agent test bench run-server run-agent web proto release clean tidy tracegen stripefake wp-test
+.PHONY: build build-server build-agent test bench run-server run-agent web proto release release-windows clean tidy tracegen stripefake wp-test
 
 ## build: server for this OS + Linux agent (amd64)
 build: build-server build-agent
@@ -114,6 +114,17 @@ release: web
 	done
 	@rm -rf internal/agentdist/bin
 	@ls -lh dist
+
+## release-windows: ulm-server.exe for Windows (amd64) with the Linux agents built in, in dist/
+release-windows: web
+	@if [ -z "$(LICENSE_PUB)" ] && [ "$(ALLOW_DEV_LICENSE)" != "1" ]; then echo "deploy/license.pub is missing: run ulm-server license keygen first (or ALLOW_DEV_LICENSE=1 for a test build)"; exit 1; fi
+	@mkdir -p dist internal/agentdist/bin
+	for arch in amd64 arm64; do \
+	  CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -ldflags "$(LDFLAGS)" -o internal/agentdist/bin/ulm-agent-linux-$$arch ./cmd/ulm-agent || exit 1; \
+	done
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -tags agentdist -ldflags "$(SERVER_LDFLAGS)" -o dist/ulm-server-windows-amd64.exe ./cmd/ulm-server
+	@rm -rf internal/agentdist/bin
+	@ls -lh dist/ulm-server-windows-amd64.exe
 
 tidy:
 	go mod tidy
