@@ -87,8 +87,17 @@ func startsEntry(parser string, line []byte) bool {
 //
 // 203.0.113.9 - - [04/Dec/2026:10:00:00 +0000] "GET /shop?id=1 HTTP/1.1" 200 5123 "https://ref/" "Mozilla/5.0" 0.123
 //
-// Anything after the user agent is checked for a request time: a bare
-// number with a dot ("0.123", seconds) or "rt=0.123" / "request_time=0.123".
+// Nginx, OpenLiteSpeed/LiteSpeed and Apache write this "combined" format;
+// Apache's "common" format stops after the byte count, and its
+// "vhost_combined" format starts with "example.com:443 " before the IP.
+//
+// Anything after the user agent (or after the byte count, without one) is
+// checked for a request time:
+//   - Nginx $request_time: a number with a dot, in seconds ("0.123"), also
+//     as "rt=0.123", "request_time=0.123" or "urt=0.123";
+//   - Apache and LiteSpeed %D: a whole number of microseconds ("123456"),
+//     as the only number there, or labelled "us=123456" / "D=123456";
+//   - milliseconds, labelled "ms=123".
 
 const accessTimeLayout = "02/Jan/2006:15:04:05 -0700"
 
@@ -102,6 +111,12 @@ func parseAccess(line []byte) (parsed, bool) {
 		return p, false
 	}
 	ip := s[:sp]
+	// vhost_combined: "host:port ip ident user [time]".
+	var vhost string
+	if head := strings.Fields(s[:open]); len(head) == 4 && strings.Contains(head[0], ":") {
+		vhost, _, _ = strings.Cut(head[0], ":")
+		ip = head[1]
+	}
 	if t, err := time.Parse(accessTimeLayout, s[open+1:closeB]); err == nil {
 		p.ts = t
 	}
@@ -129,18 +144,25 @@ func parseAccess(line []byte) (parsed, bool) {
 		{Name: "status", Value: fields[0]},
 		{Name: "bytes", Value: fields[1]},
 	}
-	// Referer, user agent, then optional extras.
+	if vhost != "" {
+		p.fields = append(p.fields, &pb.Label{Name: "vhost", Value: vhost})
+	}
+	// Referer, user agent, then optional extras (the common format has
+	// neither: extras follow the byte count).
 	after := rest[strings.Index(rest, fields[1])+len(fields[1]):]
+	extra := after
 	if ref, more, ok := quoted(after); ok {
+		extra = ""
 		if ref != "-" && ref != "" {
 			p.fields = append(p.fields, &pb.Label{Name: "referer", Value: ref})
 		}
-		if ua, extra, ok := quoted(more); ok {
+		if ua, tail, ok := quoted(more); ok {
 			p.fields = append(p.fields, &pb.Label{Name: "user_agent", Value: ua})
-			if ms, ok := requestTimeMs(extra); ok {
-				p.fields = append(p.fields, &pb.Label{Name: "duration_ms", Value: ms})
-			}
+			extra = tail
 		}
+	}
+	if ms, ok := requestTimeMs(extra); ok {
+		p.fields = append(p.fields, &pb.Label{Name: "duration_ms", Value: ms})
 	}
 	switch {
 	case status >= 500:
@@ -170,20 +192,55 @@ func quoted(s string) (val, rest string, ok bool) {
 	return "", s, false
 }
 
+// requestTimeMs finds the request time in the extras after the standard
+// fields and returns it in milliseconds (see the formats above).
 func requestTimeMs(extra string) (string, bool) {
+	const maxSec = 86400 // anything longer is not a request time
+	ms := func(v float64) string { return strconv.FormatFloat(v, 'f', 1, 64) }
+	// Whole numbers seen: how many, and the last one (no slice, so no
+	// allocation per log line).
+	ints, lastInt := 0, ""
 	for _, tok := range strings.Fields(extra) {
 		tok = strings.Trim(tok, `"`)
+		// Labelled values first: the label says the unit.
+		if v, ok := cutNumber(tok, "us=", "D="); ok && v < maxSec*1e6 {
+			return ms(v / 1000), true
+		}
+		if v, ok := cutNumber(tok, "ms="); ok && v < maxSec*1e3 {
+			return ms(v), true
+		}
 		for _, prefix := range []string{"rt=", "request_time=", "urt="} {
 			tok = strings.TrimPrefix(tok, prefix)
 		}
-		if !strings.Contains(tok, ".") {
+		if strings.Contains(tok, ".") { // seconds with a fraction (Nginx)
+			if sec, err := strconv.ParseFloat(tok, 64); err == nil && sec >= 0 && sec < maxSec {
+				return ms(sec * 1000), true
+			}
 			continue
 		}
-		if sec, err := strconv.ParseFloat(tok, 64); err == nil && sec >= 0 && sec < 86400 {
-			return strconv.FormatFloat(sec*1000, 'f', 1, 64), true
+		if _, err := strconv.ParseUint(tok, 10, 64); err == nil {
+			ints, lastInt = ints+1, tok
+		}
+	}
+	// One whole number and nothing else to go by: Apache/LiteSpeed %D, in
+	// microseconds. Several whole numbers are ambiguous, so none is used.
+	if ints == 1 {
+		if us, err := strconv.ParseFloat(lastInt, 64); err == nil && us < maxSec*1e6 {
+			return ms(us / 1000), true
 		}
 	}
 	return "", false
+}
+
+// cutNumber returns the number after any of the prefixes in tok.
+func cutNumber(tok string, prefixes ...string) (float64, bool) {
+	for _, p := range prefixes {
+		if v, ok := strings.CutPrefix(tok, p); ok {
+			f, err := strconv.ParseFloat(v, 64)
+			return f, err == nil && f >= 0
+		}
+	}
+	return 0, false
 }
 
 // ---- PHP error log ----

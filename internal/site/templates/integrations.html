@@ -21,8 +21,8 @@
       <h2>Web servers and logs</h2>
       <dl class="integ-list">
         <div><dt>Nginx</dt><dd>Access logs become APM: requests, errors and latency per route. Add <code>$request_time</code> to the log format for latency.</dd></div>
-        <div><dt>OpenLiteSpeed and LiteSpeed</dt><dd>Access logs, the same way as Nginx.</dd></div>
-        <div><dt>Apache</dt><dd>Combined-format access logs.</dd></div>
+        <div><dt>OpenLiteSpeed and LiteSpeed</dt><dd>Access logs, the same way as Nginx. Add <code>%D</code> to the log format for latency.</dd></div>
+        <div><dt>Apache</dt><dd>Access logs in the combined, common or vhost_combined format become APM. Add <code>%D</code> to the <code>LogFormat</code> for latency.</dd></div>
         <div><dt>PHP error logs</dt><dd>Fatal errors with their stack traces kept in one entry.</dd></div>
         <div><dt>JSON logs</dt><dd>Fields and levels are kept and searchable.</dd></div>
         <div><dt>Any text log</dt><dd>Wildcard paths, safe across log rotation.</dd></div>
@@ -79,6 +79,19 @@ access_log /var/log/nginx/access.log timed;
 logs:
   files:
     - path: /var/log/nginx/access.log
+      service: shop
+      parser: access</code></pre>
+    </div>
+    <div>
+      <h2 class="section-title">APM from Apache access logs</h2>
+      <pre class="cmd"><code># apache2.conf (or httpd.conf): %D is the request time in microseconds
+LogFormat "%h %l %u %t \"%r\" %>s %b \"%{Referer}i\" \"%{User-Agent}i\" %D" timed
+CustomLog ${APACHE_LOG_DIR}/access.log timed
+
+# /etc/ulmetry/agent.yaml (or Setup → Server agent)
+logs:
+  files:
+    - path: /var/log/apache2/access.log   # httpd: /var/log/httpd/access_log
       service: shop
       parser: access</code></pre>
     </div>

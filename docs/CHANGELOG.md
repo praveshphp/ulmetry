@@ -2,6 +2,8 @@
 
 One dated line (or short block) per milestone.
 
+- 2026-12-06: **Apache** alongside Nginx and OpenLiteSpeed: access-log APM now reads Apache's `%D` request time (microseconds, also LiteSpeed's), labelled `us=` / `ms=` values, and the common and vhost_combined formats (the virtual host is kept as a field); Apache named on the website, the APM page and in the docs, with a reverse-proxy example in install.md.
+
 - 2026-12-06: **Milestone 10 (Self-hosted licensing) done.**
   - **Licence keys:** Ed25519-signed keys checked offline; release binaries trust only the production public key (`deploy/license.pub`, built in by `make release`); `ulm-server license keygen` and `license create`.
   - **Self-hosted servers:** 1 host for 14 days without a key, then the key's host count for the whole server (oldest hosts first); warnings before expiry, 14 days of grace, no deletion; **Admin → Licence** to paste a key and check in; a daily check-in that brings renewals and revocations.

@@ -45,13 +45,26 @@ ULM_PUBLIC_URL=https://app.example.com
 
 The server gets Let's Encrypt certificates on first use, renews them, listens on 443 (dashboard, agents, OTLP over gRPC and HTTP) and on 80 (certificate challenges, redirect to HTTPS). Certificates are kept in `<data>/certs`. Your own certificate works too: `ULM_TLS_CERT=/path/fullchain.pem` and `ULM_TLS_KEY=/path/privkey.pem`. Renewed files are picked up without a restart.
 
-**Option B, behind your reverse proxy** (OpenLiteSpeed, Nginx). Run the server on `127.0.0.1:8080` (`-listen 127.0.0.1:8080` in the unit's `ExecStart`) and proxy to it. The proxy must:
+**Option B, behind your reverse proxy** (Nginx, Apache, OpenLiteSpeed). Run the server on `127.0.0.1:8080` (`-listen 127.0.0.1:8080` in the unit's `ExecStart`) and proxy to it. The proxy must:
 
 - pass HTTP/2 to the backend for gRPC (or have OTLP clients use HTTP on `/v1/traces`);
 - not buffer `/api/v1/logs/tail` (Server-Sent Events);
 - set `X-Forwarded-Proto: https`.
 
 Also set `ULM_PUBLIC_URL`, `-secure-cookies` and `ULM_TRUST_PROXY=1` (login rate limits then use the client address from `X-Forwarded-For`).
+
+For Apache (`a2enmod proxy proxy_http headers`), in the HTTPS virtual host:
+
+```apache
+RequestHeader set X-Forwarded-Proto "https"
+ProxyPreserveHost On
+# Live tail: send each event at once.
+ProxyPass        /api/v1/logs/tail http://127.0.0.1:8080/api/v1/logs/tail flushpackets=on
+ProxyPass        / http://127.0.0.1:8080/
+ProxyPassReverse / http://127.0.0.1:8080/
+```
+
+OTLP over HTTP (`/v1/traces`, `/v1/logs`) works through this as is. For OTLP over gRPC, also enable `proxy_http2` and pass the gRPC paths with `h2c://127.0.0.1:8080/`, or point gRPC clients at port 4317 directly.
 
 **Option C, as a SaaS** with separate names for the dashboard and for data:
 

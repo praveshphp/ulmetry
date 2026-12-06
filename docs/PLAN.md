@@ -57,7 +57,7 @@ The agent (`ulm-agent`) is a single static Go binary that reads the kernel direc
 | Host metrics | `/proc/stat`, `/proc/meminfo`, `/proc/diskstats`, `/proc/net/dev`, `statfs` | 10 s | Parsed by hand, no gopsutil, so allocations stay near zero |
 | Processes | `/proc/<pid>/stat` | 30 s | Top 15 by CPU and by RAM only |
 | Docker | Docker Engine API over `/var/run/docker.sock` | 10 s | CPU, memory, network and restarts per container; container logs via the same socket |
-| Log files | stat polling (1 s) with saved offsets | streamed | Handles rotation; built-in parsers for OpenLiteSpeed/Nginx access logs, PHP error log, JSON, plain text |
+| Log files | stat polling (1 s) with saved offsets | streamed | Handles rotation; built-in parsers for Nginx/Apache/OpenLiteSpeed access logs, PHP error log, JSON, plain text |
 | Local checks | TCP/HTTP probe from the host | 30 s | Optional, for services not reachable from the server |
 
 **Shipping**
@@ -99,7 +99,7 @@ Ulmetry writes no language agents of its own. The server exposes a standard Open
 
 **Access-log APM (no code changes, works on any PHP version)**
 
-The agent parses OpenLiteSpeed or Nginx access logs that include request time. From those lines it derives per-route throughput, error rate (5xx/4xx) and p50/p95/p99 latency, and it normalises URLs (`/post/123` → `/post/:id`). This gives most of the dashboard value without touching the app. Traces add what the logs can't show: slow SQL queries and outbound calls inside each request.
+The agent parses Nginx, Apache or OpenLiteSpeed access logs that include request time (Nginx `$request_time` in seconds, Apache and LiteSpeed `%D` in microseconds). From those lines it derives per-route throughput, error rate (5xx/4xx) and p50/p95/p99 latency, and it normalises URLs (`/post/123` → `/post/:id`). This gives most of the dashboard value without touching the app. Traces add what the logs can't show: slow SQL queries and outbound calls inside each request.
 
 **What the APM screens show**
 

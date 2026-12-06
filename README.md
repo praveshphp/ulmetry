@@ -56,7 +56,7 @@ The agent keeps read positions and its offline buffer in `state_dir` (default `/
 
 ### APM from access logs, containers and local checks
 
-**APM** needs no code changes in your apps. Every access-log line the agent ships with `parser: access` (Nginx, OpenLiteSpeed, Apache combined format) also becomes request metrics per service and route: requests per minute, 5xx and 4xx rates, and p50/p95/p99 latency. For latency, add the request time to the log format (Nginx: `$request_time` at the end of `log_format`). The **APM** page lists services, then endpoints sorted by total time spent, then charts per endpoint. URLs are grouped automatically (`/post/123` → `/post/:id`, static files → `(static)`). You can add your own patterns:
+**APM** needs no code changes in your apps. Every access-log line the agent ships with `parser: access` (Nginx, Apache and OpenLiteSpeed: the combined format, plus Apache's common and vhost_combined) also becomes request metrics per service and route: requests per minute, 5xx and 4xx rates, and p50/p95/p99 latency. For latency, add the request time at the end of the log format: `$request_time` in Nginx's `log_format`, `%D` (microseconds) in Apache's `LogFormat` or OpenLiteSpeed's log format. The **APM** page lists services, then endpoints sorted by total time spent, then charts per endpoint. URLs are grouped automatically (`/post/123` → `/post/:id`, static files → `(static)`). You can add your own patterns:
 
 ```yaml
 apm:

@@ -97,7 +97,7 @@ function NoData() {
   return (
     <div class="card empty help">
       <p><b>No request data yet.</b></p>
-      <p class="muted">Ship an Nginx or OpenLiteSpeed access log with <code>parser: access</code> in the agent config. Add the request time to the log format (Nginx: <code>$request_time</code>) to get latency.</p>
+      <p class="muted">Ship an Nginx, Apache or OpenLiteSpeed access log with <code>parser: access</code> in the agent config. Add the request time to the log format to get latency: <code>$request_time</code> in Nginx, <code>%D</code> in Apache and OpenLiteSpeed.</p>
       <p class="muted">Or instrument your app with OpenTelemetry to get traces too — see <Link href="/setup">Setup</Link>.</p>
     </div>
   );

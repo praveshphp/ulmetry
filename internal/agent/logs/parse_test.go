@@ -26,6 +26,16 @@ func TestParseAccess(t *testing.T) {
 		// OpenLiteSpeed default (no request time).
 		{`192.168.1.5 - - [04/Dec/2026:10:00:02 +0000] "GET /wp-login.php HTTP/1.1" 404 1234 "-" "Mozilla/5.0"`,
 			"404", "/wp-login.php", "warn", ""},
+		// Apache (or LiteSpeed) combined + %D: microseconds.
+		{`198.51.100.7 - - [04/Dec/2026:10:00:03 +0000] "GET /blog/hello HTTP/1.1" 200 812 "-" "Mozilla/5.0" 183245`,
+			"200", "/blog/hello", "info", "183.2"},
+		// Labelled units.
+		{`198.51.100.7 - - [04/Dec/2026:10:00:03 +0000] "GET /a HTTP/1.1" 200 1 "-" "x" us=2500`, "200", "/a", "info", "2.5"},
+		{`198.51.100.7 - - [04/Dec/2026:10:00:03 +0000] "GET /a HTTP/1.1" 200 1 "-" "x" ms=42`, "200", "/a", "info", "42.0"},
+		// Apache common format with %D after the byte count.
+		{`198.51.100.8 - - [04/Dec/2026:10:00:04 +0000] "POST /api HTTP/1.1" 201 77 5000`, "201", "/api", "info", "5.0"},
+		// Two whole numbers (e.g. request length and port): ambiguous, no time.
+		{`198.51.100.9 - - [04/Dec/2026:10:00:05 +0000] "GET /b HTTP/1.1" 200 5 "-" "x" 512 443`, "200", "/b", "info", ""},
 	}
 	for _, c := range cases {
 		p, ok := parseAccess([]byte(c.line))
@@ -45,6 +55,11 @@ func TestParseAccess(t *testing.T) {
 	}
 	if _, ok := parseAccess([]byte("just some text")); ok {
 		t.Error("plain text parsed as access log")
+	}
+	// Apache vhost_combined: the virtual host comes first.
+	p, ok := parseAccess([]byte(`shop.example.com:443 203.0.113.20 - - [04/Dec/2026:10:00:06 +0000] "GET /cart HTTP/2.0" 200 900 "-" "Mozilla/5.0" 7300`))
+	if !ok || field(p, "client_ip") != "203.0.113.20" || field(p, "vhost") != "shop.example.com" || field(p, "duration_ms") != "7.3" {
+		t.Errorf("vhost_combined: ok=%v fields=%v", ok, p.fields)
 	}
 }
 
