@@ -116,11 +116,31 @@ The server log says `billing mode="stripe (test mode)"` (or `live`).
 
 During a beta, Free and Paid plans run side by side. At launch, **Admin → Plans → Make it a trial…** (on a free plan) turns Free into a trial:
 
-- **New organisations** on it get a trial of the chosen length (30 days by default).
+- **New organisations** on it get a trial of the chosen length (30 days by default; we use 60 at launch).
 - **Existing organisations** on it that have neither a trial nor a subscription get a trial ending after the **notice period** (30 days by default). Organisations that already have a trial keep it; running the switch again changes nothing for them.
 - An optional **upgrade offer** (e.g. a promo code) is shown in the trial banner and in the reminder emails. Change it later under **Admin → Launch**.
 - Every page of an organisation on a trial shows a banner with the days left (a warning in the last week). With SMTP set, owners get reminder emails **30, 7 and 1 days** before the end, once each; extending the trial starts the reminders over. New sign-ups don't get the 30-day email in their first two days.
 - When the trial ends, new data is refused (`403`) until an owner chooses a paid plan under **Settings → Billing**. Existing data stays readable for its retention period. **Admin → Organisations → +14 days** extends a trial.
+- To make one customer free, create a plan without a price and without trial days (say "Complimentary") and move their organisation to it under **Admin → Organisations**.
+
+## Self-hosted licences
+
+Every self-hosted server needs a licence key from app.aivapour.com. This section is about running the licence side; customers see **Settings → Self-hosted** there and **Admin → Licence** on their own server.
+
+**Once: the signing key.** On a trusted machine run `ulm-server license keygen`. It writes the private key to `license-signing.key` (mode 0600, git-ignored) and the public key to `deploy/license.pub`. Commit the public key: `make release` builds it into the binaries and refuses to run without it (`ALLOW_DEV_LICENSE=1` makes a test build with the development key). Keep the private key secret and backed up in two places: whoever has it can make keys, and without it no key can be renewed. Set its content as `ULM_LICENSE_SIGNING_KEY` on app.aivapour.com only (environment, never a flag). SaaS mode refuses to start without it, or with a key that doesn't match the binary.
+
+**The offer** (**Admin → Self-hosted**): free keys on or off, free hosts per key (1), and a price per extra host per month and per year (0 = not sold that way). Licences are a separate Stripe subscription with a quantity (the paid hosts); Ulmetry makes the product and prices when the first customer checks out, and new prices when you change them (existing subscriptions keep theirs). Licence events carry `kind=license` in their metadata and never change an organisation's hosted plan.
+
+**What happens:**
+
+- A customer gets a free key (one licence per organisation) or buys hosts; buying upgrades the same licence in place, so their server gets the new host count at its next daily check-in without pasting anything. Cancelling makes it a free licence again (or, with free keys off, a cancelled one that works until it expires).
+- Free keys are valid 35 days and are renewed by the check-in while free keys are on. Switching free keys off stops new ones and renewals: those servers stop accepting data 14 days after their key expires.
+- Paid keys are valid until the end of the paid period plus 3 days. A failed payment doesn't extend the key; nothing else happens to the organisation's hosted plan.
+- **Issue a key by hand** for invoices, partners or your own servers: any host count and expiry, at no charge. `ulm-server license create -customer … -hosts … -expires YYYY-MM-DD` signs one offline (with `ULM_LICENSE_SIGNING_KEY` set), for a server that never goes online; such keys aren't listed and their check-ins say "unknown".
+- **Withdraw** stops a licence at its servers' next check-in (with your note shown to them); **Restore** undoes it.
+- **Self-hosted servers** lists every server that checked in: licence, version, system, hosts, organisations, first seen and last check-in. A licence used by more than one server in a week is flagged.
+
+**On the customer's server:** without a key it accepts 1 host for 14 days, then nothing. With a key it accepts the key's number of hosts over all its organisations (the oldest hosts first; extra hosts get `429` with `Ulm-Drop`, so agents drop rather than queue). Super-admins see a warning 14 days before expiry; after expiry the key keeps working for 14 days; data is never deleted. The check-in goes to `https://app.aivapour.com` daily (hourly after a failure); `-license-server` / `ULM_LICENSE_SERVER` changes it for testing.
 
 ## Log scrubbing
 

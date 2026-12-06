@@ -77,6 +77,8 @@ Both names get certificates automatically (unless `ULM_TLS_DOMAINS` or a certifi
 | Behind a proxy | `-trust-proxy` / `ULM_TRUST_PROXY=1` | off |
 | Shared status page name | `-status-domain` / `ULM_STATUS_DOMAIN` (customers' own domains CNAME to it) | off |
 | Public pages (home, pricing, product pages) | `-site on\|off` / `ULM_SITE` | on with `-saas`, else off |
+| Licence check-in server | `-license-server` / `ULM_LICENSE_SERVER` | `https://app.aivapour.com` |
+| Licence signing key (app.aivapour.com only; required with `-saas`) | `ULM_LICENSE_SIGNING_KEY` (environment only); see [operations.md](operations.md#self-hosted-licences) | off |
 | Billing (Stripe) | `ULM_STRIPE_SECRET_KEY`, `ULM_STRIPE_WEBHOOK_SECRET` (environment only); see [operations.md](operations.md#billing-stripe) | off |
 | Secret key | `ULM_SECRET_KEY` or `<data>/secret.key` | created on first start |
 | Region name of this server's uptime probe | `-region` / `ULM_REGION` (probes in other regions: see [operations.md](operations.md#uptime-probes-in-other-regions)) | `main` |
@@ -92,6 +94,17 @@ docker compose run --rm server init -data /data -email you@example.com
 ```
 
 The server image is distroless and runs as non-root, with the data in the `ulmetry-data` volume. *Note:* the Docker files were written but not run during development (Docker wasn't available on the build machine). Please report anything that doesn't work.
+
+### Licence key
+
+A self-hosted server needs a licence key. Without one it accepts **1 host for 14 days**, then no data.
+
+1. Sign up at app.aivapour.com and open **Settings → Self-hosted**. Get a free key (1 host) or buy more hosts, billed monthly or yearly.
+2. On your server, open **Admin → Licence**, paste the key and press **Save key**.
+
+One key covers every organisation on the server. If there are more hosts than the key allows, the oldest hosts are accepted and the newest are refused (their agents log why). The server checks in with app.aivapour.com once a day and picks up renewals and host changes by itself. The check-in sends a random server ID, the licence ID, the version, the operating system and the number of hosts and organisations. It never sends host names, metrics, logs or traces.
+
+If the check-in can't get through, the server keeps working until the key expires and for 14 days after; super-admins see a warning from 14 days before expiry. Data is never deleted when a key runs out: only new data stops. A server behind a strict firewall needs outbound HTTPS to app.aivapour.com once a day, or a long-lived key issued by hand.
 
 ## Agents
 

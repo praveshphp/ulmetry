@@ -145,6 +145,32 @@ Rate limits (`429`): 10 password attempts per account (then one a minute) and 30
 | `POST /api/v1/billing/portal` (owners) | `{url}` of the Stripe customer portal (works while suspended for non-payment) |
 | `POST /api/v1/billing/webhook` | Stripe events, checked by `Stripe-Signature`; no session |
 
+## Self-hosted licences
+
+On app.aivapour.com (the server has `ULM_LICENSE_SIGNING_KEY`; elsewhere these answer 404):
+
+| | |
+|---|---|
+| `GET /api/v1/selfhost` (owners) | `{offer, licenses: [{…, key, installs, last_seen}], billing_enabled}` |
+| `POST /api/v1/selfhost/free` (owners) | the organisation's licence, made free if it has none (emailed with SMTP); `409` while free keys are off |
+| `POST /api/v1/selfhost/checkout` (owners) | `{hosts, interval: "month"\|"year"}` → `{url}` of Stripe Checkout (`hosts` includes the free ones) |
+| `POST /api/v1/license/checkin` | a self-hosted server's daily report `{install_id, key?, version, os, hosts, orgs}` → `{status: ok\|trial\|revoked\|invalid\|unknown, key?, message?}` (`key` = a renewed key); no session, rate-limited per IP |
+| `GET /api/v1/super/selfhost` ★ | `{offer, licenses, installs, billing_enabled}` |
+| `PUT /api/v1/super/selfhost/offer` ★ | `{free_enabled, free_hosts, price_monthly, price_yearly, currency}` (cents per host) |
+| `POST /api/v1/super/selfhost/licenses` ★ | `{customer, email?, hosts, expires: "YYYY-MM-DD", note?, org_id?}` → the licence with its `key` |
+| `PATCH /api/v1/super/selfhost/licenses/{id}` ★ | `{hosts?, expires?, customer?, email?, note?, revoke?: true\|false}` |
+| `GET /api/v1/super/selfhost/licenses/{id}/key` ★ | the licence with its `key` |
+
+On a self-hosted server (★, 404 in SaaS mode):
+
+| | |
+|---|---|
+| `GET /api/v1/super/license` | `{state: trial\|no_key\|active\|expiring\|grace\|expired\|revoked, notice, hosts_allowed, hosts_used, has_key, customer, kind, expires_at, trial_ends_at, install_id, last_checkin, message, server, release}` |
+| `PUT /api/v1/super/license` | `{key}` (`""` removes it) → the status; a bad or foreign key is `400` |
+| `POST /api/v1/super/license/checkin` | check in now → the status (`502` when the licence server can't be reached) |
+
+`GET /api/v1/auth/me` also returns `licensing` (`guard`, `issuer` or nothing) and, for super-admins of a self-hosted server, `license_notice`.
+
 ## Super-admin (★)
 
 | | |

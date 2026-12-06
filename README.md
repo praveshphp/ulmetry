@@ -139,6 +139,12 @@ Channel secrets (bot tokens, webhook URLs) are encrypted with `ULM_SECRET_KEY`, 
 
 - **Marketing pages in the server:** with `-saas` (or `-site on`), signed-out visitors at `/` get a home page instead of the sign-in form. The other pages are `/pricing`, `/product/infrastructure`, `/product/logs`, `/product/apm`, `/product/uptime`, `/product/alerts`, `/self-hosted` and `/integrations`, plus `/robots.txt` and `/sitemap.xml`. Signed-in users still get the dashboard at `/`. The pricing page reads the plans from **Admin → Plans**, so a price change shows within 30 seconds, without a release. The templates and styles are in `internal/site` (plain HTML templates and CSS, no build step). `-site off` turns the pages off.
 
+### Self-hosted licences
+
+- **Licence keys:** a self-hosted server needs a key from app.aivapour.com (**Settings → Self-hosted**): free for 1 host, or paid per extra host monthly or yearly. Paste it under **Admin → Licence**. Without a key a new server accepts 1 host for 14 days. Keys are signed and checked offline; a daily check-in brings renewals and host changes, and lets app.aivapour.com see which servers run Ulmetry (no host names or data are sent).
+- **On app.aivapour.com:** **Admin → Self-hosted** sets the offer (free keys on or off, prices), issues keys by hand, withdraws them, and lists every licence and server. The server needs `ULM_LICENSE_SIGNING_KEY` (from `ulm-server license keygen`), and `make release` builds the matching public key from `deploy/license.pub` into the binaries. Details: [operations.md](docs/operations.md#self-hosted-licences).
+- **Local development:** builds without a release key trust a development key. `-saas` then signs with it automatically, and the self-hosted server's check-in goes to `-license-server` (for example `http://127.0.0.1:8080`).
+
 ### Public launch: trials, retention, privacy, regions
 
 - **Trials:** **Admin → Plans → Make it a trial…** turns the Free plan into a trial (30 days for new sign-ups, a notice period for existing users, an optional upgrade offer). A banner counts down and owners get reminder emails 30, 7 and 1 days before the end.
