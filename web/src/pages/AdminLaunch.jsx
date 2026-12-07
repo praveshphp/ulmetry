@@ -1,6 +1,7 @@
 // Admin tabs added for the public launch: uptime probes in other regions,
 // the legal documents, and server-wide launch settings (log scrubbing for
-// new organisations, the trial upgrade offer).
+// new organisations, the trial upgrade offer, the public manual, and the
+// "connect your first server" emails).
 import { useEffect, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { Badge } from '../components/Form.jsx';

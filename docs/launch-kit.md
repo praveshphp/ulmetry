@@ -1,5 +1,7 @@
 # Launch kit: finding the first agencies
 
+The links below use `https://app.aivapour.com`; on another domain, use your own address.
+
 Ready-to-copy texts for getting Ulmetry's first users among agencies and freelancers who host client sites. Change the words in [brackets], then paste. Every link carries a `?ref=` word, so **Admin → Growth** shows which place brought sign-ups that stay.
 
 Before posting anywhere, read that community's rules on self-promotion. Many allow it only in a weekly thread, only with a flair, or only from members who also take part in other discussions. Breaking the rules gets the post removed and the account banned, so it costs more than it brings.
@@ -70,7 +72,7 @@ Record your screen (Windows: Win+Alt+R; OBS works too). Talk slowly, and show; d
 
 1. **(0:00)** "If you host client sites, this is what Ulmetry shows you." Show the Hosts page of the demo.
 2. **(0:15)** "Installing on a server is one command." Paste the install command on a real server; the server appears.
-3. **(0:40)** "Pick its log files here." Choose the Nginx or Apache access log in the dashboard.
+3. **(0:40)** "Log files are set here, once for every server." Show **Setup → Server agent** with the Nginx or Apache access log in the agent settings; agents pick up the change without a restart.
 4. **(1:00)** "Slow pages, straight from the access log." Open APM.
 5. **(1:15)** "Uptime checks with SSL expiry." Add a check for a client site.
 6. **(1:35)** "And a status page your client can see on their own domain." Open the status page.
