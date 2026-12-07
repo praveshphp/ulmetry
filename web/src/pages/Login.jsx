@@ -120,7 +120,10 @@ export function Signup({ onLogin }) {
   const [busy, error, run] = useSubmit();
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
   const submit = () => run(async () => {
-    const res = await api.signup(form.email, form.password, form.org, accepted);
+    // Where the visitor came from (?ref= or ?utm_source= on the sign-up
+    // link), for Admin → Growth. The server also checks the website's cookie.
+    const q = new URLSearchParams(location.search);
+    const res = await api.signup(form.email, form.password, form.org, accepted, q.get('ref') || q.get('utm_source') || '');
     if (res.verify) setSent(res.email);
     else { onLogin(res); navigate('/welcome'); }
   });

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/praveshphp/ulmetry/internal/agentconf"
@@ -122,10 +123,14 @@ type API struct {
 	loginEmail *ratelimit.Limiter // password attempts per account
 	signupIP   *ratelimit.Limiter // sign-ups per IP
 	mailIP     *ratelimit.Limiter // "send me an email" requests per IP
+	demoIP     *ratelimit.Limiter // demo visits per IP
 	tickets    ticketStore        // pending second login steps (2FA)
 
 	totpMu   sync.Mutex
 	totpUsed map[int64]uint64 // last TOTP step used per user (no code reuse)
+
+	// demoUser caches the demo login's user ID (see isDemo).
+	demoUser atomic.Int64
 }
 
 // New creates the API.
@@ -139,6 +144,7 @@ func New(d Deps) *API {
 		loginEmail: ratelimit.New(10, time.Minute),
 		signupIP:   ratelimit.New(5, 10*time.Minute),
 		mailIP:     ratelimit.New(5, 5*time.Minute),
+		demoIP:     ratelimit.New(20, 10*time.Minute),
 		tickets:    ticketStore{m: map[string]*ticket{}},
 		totpUsed:   map[int64]uint64{},
 	}
@@ -156,6 +162,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	a.registerBilling(mux)
 	a.registerLaunch(mux)
 	a.registerLicenses(mux)
+	a.registerWebsite(mux)
 	mux.Handle("GET /api/v1/hosts", a.requireSession(a.listHosts))
 	mux.Handle("GET /api/v1/hosts/{id}", a.requireSession(a.getHost))
 	mux.Handle("DELETE /api/v1/hosts/{id}", a.requireWrite(a.deleteHost))
@@ -219,6 +226,11 @@ func (a *API) authenticate(w http.ResponseWriter, r *http.Request) (sqlstore.Ses
 	}
 	if err != nil {
 		a.serverError(w, err)
+		return sess, false
+	}
+	// Demo visitors share one viewer login and may only read.
+	if a.isDemo(r.Context(), sess) && !demoAllowed(r) {
+		writeErrorCode(w, http.StatusForbidden, "demo", "this is a read-only demo: create an account to try it with your own servers")
 		return sess, false
 	}
 	return sess, true
@@ -339,6 +351,8 @@ type meResponse struct {
 	Licensing string `json:"licensing,omitempty"`
 	// LicenseNotice warns super-admins of a self-hosted server about its licence.
 	LicenseNotice string `json:"license_notice,omitempty"`
+	// Demo: a visitor of the read-only demo (shared viewer login).
+	Demo bool `json:"demo,omitempty"`
 }
 
 type orgJSON struct {
@@ -366,6 +380,7 @@ func (a *API) writeMe(w http.ResponseWriter, ctx context.Context, sess sqlstore.
 	resp.User.ID, resp.User.Email, resp.User.Role = u.ID, u.Email, sess.Role
 	resp.User.Admin, resp.User.SuperAdmin = u.SuperAdmin, u.SuperAdmin
 	resp.User.TwoFactor, resp.User.Verified = u.TwoFactor, u.EmailVerified
+	resp.Demo = a.isDemo(ctx, sess)
 	resp.Orgs = []orgJSON{}
 	for _, m := range ms {
 		resp.Orgs = append(resp.Orgs, orgJSON{m.Org.ID, m.Org.Name, m.Role})

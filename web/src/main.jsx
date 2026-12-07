@@ -90,7 +90,7 @@ function App() {
   const traceMatch = path.match(/^\/traces\/([0-9a-fA-F]{32})$/);
   const dashMatch = path.match(/^\/dashboards(?:\/(\d+))?$/);
   const settingsMatch = path.match(/^\/settings(?:\/(members|keys|billing|selfhost|account))?$/);
-  const adminMatch = path.match(/^\/admin(?:\/(plans|users|license|selfhost|probes|legal|launch|server))?$/);
+  const adminMatch = path.match(/^\/admin(?:\/(plans|users|license|selfhost|probes|legal|launch|website|growth|server))?$/);
   // Without an org (removed from it), or while the org demands 2FA the
   // user hasn't set up, only the account page works.
   const blocked = !me.org || me.needs_2fa;
@@ -115,11 +115,18 @@ function App() {
     await api.logout().catch(() => {});
     setMe(null);
   };
+  // From the demo to the sign-up form: sign the demo login out first.
+  const leaveDemo = async () => {
+    await api.logout().catch(() => {});
+    location.href = '/signup?ref=demo';
+  };
 
   const links = blocked ? [['/settings/account', 'settings', 'Settings']] : [
     ['/', 'hosts', 'Hosts'], ['/dashboards', 'dashboards', 'Dashboards'], ['/logs', 'logs', 'Logs'], ['/apm', 'apm', 'APM'],
     ['/uptime', 'uptime', 'Uptime'], ['/alerts', 'alerts', 'Alerts'], ['/setup', 'setup', 'Setup'], ['/settings', 'settings', 'Settings'],
   ];
+  // Demo visitors share one read-only login: no settings to look at.
+  if (me.demo) links.splice(links.findIndex((l) => l[1] === 'settings'), 1);
   if (me.user.super_admin) links.push(['/admin', 'admin', 'Admin']);
 
   return (
@@ -138,7 +145,7 @@ function App() {
         <button class="btn" onClick={logout}>Sign out</button>
       </header>
       <main>
-        <Notices me={me} />
+        <Notices me={me} onLeaveDemo={leaveDemo} />
         {page}
       </main>
     </>
@@ -164,8 +171,9 @@ function OrgSwitcher({ me, onMe }) {
 }
 
 // Notices are org-wide warnings: suspension, trial, limits, 2FA.
-function Notices({ me }) {
+function Notices({ me, onLeaveDemo }) {
   const out = [];
+  if (me.demo) out.push(['info', <>This is a live demo: you can look at everything but not change it. <button type="button" class="btn primary" onClick={onLeaveDemo}>Create your own account</button></>]);
   const q = me.quota;
   // Self-hosted server: licence warnings, for super-admins only.
   if (me.license_notice) out.push(['warning', <>{me.license_notice} <Link href="/admin/license">Open Admin → Licence</Link>.</>]);

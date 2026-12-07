@@ -26,16 +26,13 @@
     </a>
     <button class="menu-btn" type="button" aria-expanded="false" aria-controls="nav">Menu</button>
     <nav id="nav" class="nav" aria-label="Main">
-      <div class="nav-group">
+      {{if or .Products .Agencies}}<div class="nav-group">
         <button type="button" class="nav-link nav-drop" aria-expanded="false" aria-controls="products" {{current .Nav "product"}}>Product</button>
         <ul id="products" class="drop">
-          <li><a href="/product/infrastructure"><b>Infrastructure</b><span>Hosts and Docker containers</span></a></li>
-          <li><a href="/product/logs"><b>Logs</b><span>Search and live tail</span></a></li>
-          <li><a href="/product/apm"><b>APM and traces</b><span>Endpoints, errors, latency</span></a></li>
-          <li><a href="/product/uptime"><b>Uptime and status pages</b><span>Checks from several regions</span></a></li>
-          <li><a href="/product/alerts"><b>Alerts</b><span>Slack, Telegram, email and more</span></a></li>
+          {{range .Products}}<li><a href="{{.Href}}"><b>{{.Title}}</b><span>{{.Sub}}</span></a></li>
+          {{end}}{{if .Agencies}}<li><a href="/for-agencies"><b>For agencies</b><span>Every client site on one screen</span></a></li>{{end}}
         </ul>
-      </div>
+      </div>{{end}}
       <a class="nav-link" href="/integrations" {{current .Nav "integrations"}}>Integrations</a>
       <a class="nav-link" href="/pricing" {{current .Nav "pricing"}}>Pricing</a>
       <a class="nav-link" href="/self-hosted" {{current .Nav "self-hosted"}}>Self-hosted</a>
@@ -66,11 +63,8 @@
     <div>
       <h2>Product</h2>
       <ul>
-        <li><a href="/product/infrastructure">Infrastructure</a></li>
-        <li><a href="/product/logs">Logs</a></li>
-        <li><a href="/product/apm">APM and traces</a></li>
-        <li><a href="/product/uptime">Uptime and status pages</a></li>
-        <li><a href="/product/alerts">Alerts</a></li>
+        {{range .AllProducts}}<li><a href="{{.Href}}">{{.Title}}</a></li>
+        {{end}}{{if .Agencies}}<li><a href="/for-agencies">For agencies</a></li>{{end}}
       </ul>
     </div>
     <div>
@@ -79,7 +73,9 @@
         <li><a href="/pricing">Pricing</a></li>
         <li><a href="/integrations">Integrations</a></li>
         <li><a href="/self-hosted">Self-hosted</a></li>
-        {{if .SignedIn}}<li><a href="/">Your dashboard</a></li>{{else}}<li><a href="/login">Sign in</a></li>{{end}}
+        {{if .Demo}}<li><a href="/demo">Try the demo</a></li>{{end}}
+        {{range .CompareLinks}}<li><a href="{{.Href}}">{{.Label}}</a></li>
+        {{end}}{{if .SignedIn}}<li><a href="/">Your dashboard</a></li>{{else}}<li><a href="/login">Sign in</a></li>{{end}}
       </ul>
     </div>
     <div>

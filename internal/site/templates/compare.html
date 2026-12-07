@@ -1,0 +1,53 @@
+{{define "content"}}{{with .Compare}}
+<section class="page-head">
+  <div class="wrap">
+    <h1>{{.Title}}</h1>
+    <p class="lede">{{.Lede}}</p>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <table class="compare-table">
+      <caption class="sr">{{.Title}}, feature by feature</caption>
+      <thead><tr><th scope="col"><span class="sr">Feature</span></th><th scope="col">Ulmetry</th><th scope="col">{{.Name}}</th></tr></thead>
+      <tbody>
+        {{range .Rows}}<tr><th scope="row">{{.Topic}}</th><td data-label="Ulmetry">{{.Us}}</td><td data-label="{{$.Compare.Name}}">{{.Them}}</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+    <p class="fine">Checked against {{.Name}}’s public website in {{$.CompareChecked}}. Products change: check their site for current plans and features. {{.Name}} is a trademark of its owner; this page isn’t affiliated with or endorsed by them.</p>
+  </div>
+</section>
+
+<section class="detail">
+  <div class="wrap two-step">
+    <div class="step-card">
+      <h2>{{.Name}} is the better choice when</h2>
+      <ul class="plain-list">{{range .ThemBetter}}<li>{{.}}</li>{{end}}</ul>
+    </div>
+    <div class="step-card">
+      <h2>Ulmetry is the better choice when</h2>
+      <ul class="ticks one-col">{{range .UsBetter}}<li>{{.}}</li>{{end}}</ul>
+    </div>
+  </div>
+</section>
+{{end}}
+
+<section class="choice">
+  <div class="wrap choice-in">
+    <div class="choice-col">
+      <h2>Try it on one server</h2>
+      <p>Install the agent with one command and see your server, logs and slow pages within minutes.</p>
+      {{template "cta-button" .}}
+    </div>
+    <div class="choice-col">
+      <h2>{{if .Demo}}Look around first{{else}}See the prices{{end}}</h2>
+      <p>{{if .Demo}}The demo shows a real dashboard with live data, no sign-up needed.{{else}}One plan with a monthly fee plus what you use.{{end}}</p>
+      {{if .Demo}}<a class="btn btn-quiet" href="/demo">Try the demo</a>{{else}}<a class="btn btn-quiet" href="/pricing">Pricing</a>{{end}}
+    </div>
+  </div>
+</section>
+
+{{template "closing" .}}
+{{end}}

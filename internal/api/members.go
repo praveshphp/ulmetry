@@ -284,6 +284,10 @@ func (a *API) createInvite(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "only owners can invite owners")
 		return
 	}
+	if reservedEmail(req.Email) {
+		writeError(w, http.StatusBadRequest, "this email address can't be invited")
+		return
+	}
 	token, inv, err := a.store.CreateInvite(r.Context(), sess.OrgID, req.Email, req.Role, sess.UserID, inviteTTL)
 	if errors.Is(err, sqlstore.ErrExists) {
 		writeError(w, http.StatusConflict, err.Error())

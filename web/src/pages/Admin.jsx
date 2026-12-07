@@ -9,12 +9,13 @@ import { navigate } from '../router.jsx';
 import { Server } from './Server.jsx';
 import { AdminLaunch, AdminLegal, AdminProbes } from './AdminLaunch.jsx';
 import { AdminLicense, AdminSelfHost } from './Licensing.jsx';
+import { AdminGrowth, AdminWebsite } from './AdminGrowth.jsx';
 
 export function Admin({ me, tab = 'orgs', onUnauthorized }) {
   // Licence tabs: "Licence" on a self-hosted server, "Self-hosted" (keys
   // sold to customers) on app.aivapour.com.
   const lic = me.licensing === 'guard' ? [['license', 'Licence']] : me.licensing === 'issuer' ? [['selfhost', 'Self-hosted']] : [];
-  const tabs = [['orgs', 'Organisations'], ['plans', 'Plans'], ['users', 'Users'], ...lic, ['probes', 'Probes'], ['legal', 'Legal'], ['launch', 'Launch'], ['server', 'Server']];
+  const tabs = [['orgs', 'Organisations'], ['plans', 'Plans'], ['users', 'Users'], ...lic, ['probes', 'Probes'], ['legal', 'Legal'], ['launch', 'Launch'], ['website', 'Website'], ['growth', 'Growth'], ['server', 'Server']];
   return (
     <>
       <div class="page-head"><h1>Admin</h1><span class="muted small">Everything on this server · <a href="/docs/" target="_blank" rel="noopener">User manual</a></span></div>
@@ -31,6 +32,8 @@ export function Admin({ me, tab = 'orgs', onUnauthorized }) {
       {tab === 'probes' && <AdminProbes onUnauthorized={onUnauthorized} />}
       {tab === 'legal' && <AdminLegal onUnauthorized={onUnauthorized} />}
       {tab === 'launch' && <AdminLaunch onUnauthorized={onUnauthorized} />}
+      {tab === 'website' && <AdminWebsite onUnauthorized={onUnauthorized} />}
+      {tab === 'growth' && <AdminGrowth onUnauthorized={onUnauthorized} />}
       {tab === 'server' && <Server onUnauthorized={onUnauthorized} embedded />}
     </>
   );

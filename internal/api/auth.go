@@ -215,6 +215,8 @@ type signupRequest struct {
 	Password string `json:"password"`
 	OrgName  string `json:"org_name"`
 	Terms    bool   `json:"accept_terms"` // required once terms are published
+	// Source is the sign-up link's ?ref= or ?utm_source= (Admin → Growth).
+	Source string `json:"source"`
 }
 
 func (a *API) signup(w http.ResponseWriter, r *http.Request) {
@@ -230,6 +232,10 @@ func (a *API) signup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusTooManyRequests, "too many sign-ups from your address: try again later")
 		return
 	}
+	if reservedEmail(req.Email) {
+		writeError(w, http.StatusBadRequest, "this email address can't be used")
+		return
+	}
 	terms, ok := a.requireTerms(w, r, req.Terms)
 	if !ok {
 		return
@@ -238,7 +244,7 @@ func (a *API) signup(w http.ResponseWriter, r *http.Request) {
 		req.OrgName = strings.SplitN(strings.TrimSpace(req.Email), "@", 2)[0] + "'s organisation"
 	}
 	verified := !a.requireVerified()
-	u, _, err := a.store.Signup(r.Context(), sqlstore.NewUser{Email: req.Email, Password: req.Password, Verified: verified}, req.OrgName)
+	u, org, err := a.store.Signup(r.Context(), sqlstore.NewUser{Email: req.Email, Password: req.Password, Verified: verified}, req.OrgName)
 	if errors.Is(err, sqlstore.ErrExists) {
 		// Saying so reveals that the address has an account; sign-up forms
 		// generally accept that (login has no such hint).
@@ -250,6 +256,9 @@ func (a *API) signup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.recordTerms(r, u.ID, terms)
+	if err := a.store.SetSignupSource(r.Context(), org.ID, signupSource(r, req.Source)); err != nil {
+		a.log.Warn("record signup source", "org_id", org.ID, "err", err)
+	}
 	if a.Quota != nil {
 		a.Quota.Reload(r.Context()) // the new org gets its plan's limits now
 	}

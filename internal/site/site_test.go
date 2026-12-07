@@ -54,7 +54,13 @@ func get(t *testing.T, h http.Handler, path string, signedIn bool) (int, string)
 }
 
 func TestEveryPageRenders(t *testing.T) {
-	_, h := newTestSite(t, launchPlans(), Options{SignupOpen: true, PublicURL: "https://app.example.com"})
+	// Every optional page turned on.
+	all := func(context.Context) (Content, error) {
+		c := DefaultContent()
+		c.Agencies, c.Compare = true, compareOrder
+		return c, nil
+	}
+	_, h := newTestSite(t, launchPlans(), Options{SignupOpen: true, PublicURL: "https://app.example.com", Content: all})
 	for _, d := range pageDefs {
 		code, body := get(t, h, d.path, false)
 		if code != 200 {

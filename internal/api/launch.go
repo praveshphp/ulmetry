@@ -26,6 +26,10 @@ const SettingTrialOffer = "trial_offer"
 // only super-admins can read it.
 const SettingDocsPublic = "docs_public"
 
+// SettingOnboarding ("1") turns on the "connect your first server" emails
+// to new sign-ups that haven't sent any data (internal/server/onboarding.go).
+const SettingOnboarding = "onboarding_emails"
+
 func (a *API) registerLaunch(mux *http.ServeMux) {
 	// Public: legal documents (login, sign-up and status pages link them).
 	mux.HandleFunc("GET /api/v1/legal", a.legalIndex)
@@ -266,9 +270,10 @@ func (a *API) dropOrg(ctx context.Context, orgID int64) {
 // ---- Server-wide launch settings ----
 
 type launchSettings struct {
-	DefaultScrub int    `json:"default_scrub"` // scrub flags of new orgs
-	TrialOffer   string `json:"trial_offer"`   // shown to orgs on a trial
-	DocsPublic   bool   `json:"docs_public"`   // the manual at /docs is open to everyone
+	DefaultScrub int    `json:"default_scrub"`     // scrub flags of new orgs
+	TrialOffer   string `json:"trial_offer"`       // shown to orgs on a trial
+	DocsPublic   bool   `json:"docs_public"`       // the manual at /docs is open to everyone
+	Onboarding   bool   `json:"onboarding_emails"` // "connect your first server" emails
 }
 
 func (a *API) loadLaunchSettings(ctx context.Context) (launchSettings, error) {
@@ -284,6 +289,11 @@ func (a *API) loadLaunchSettings(ctx context.Context) (launchSettings, error) {
 	}
 	v, err = a.store.Setting(ctx, SettingDocsPublic)
 	s.DocsPublic = v == "1"
+	if err != nil {
+		return s, err
+	}
+	v, err = a.store.Setting(ctx, SettingOnboarding)
+	s.Onboarding = v == "1"
 	return s, err
 }
 
@@ -324,6 +334,14 @@ func (a *API) superSaveSettings(w http.ResponseWriter, r *http.Request) {
 		docs = "1"
 	}
 	if err := a.store.SetSetting(r.Context(), SettingDocsPublic, docs); err != nil {
+		a.serverError(w, err)
+		return
+	}
+	onboarding := "0"
+	if req.Onboarding {
+		onboarding = "1"
+	}
+	if err := a.store.SetSetting(r.Context(), SettingOnboarding, onboarding); err != nil {
 		a.serverError(w, err)
 		return
 	}

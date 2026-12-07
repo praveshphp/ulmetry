@@ -268,6 +268,10 @@ func Run(ctx context.Context, cfg Config) error {
 			Plans: store.ListPlans, SignupOpen: cfg.Signup == api.SignupOpen, PublicURL: cfg.PublicURL,
 			IngestURL: ingestURL(cfg), SessionCookie: api.SessionCookie, Log: log,
 			SelfHost: selfHostOffer(issuer),
+			Content: func(ctx context.Context) (site.Content, error) {
+				v, err := store.Setting(ctx, site.SettingKey) // Admin → Website
+				return site.ParseContent(v), err
+			},
 			ValidSession: func(ctx context.Context, token string) bool {
 				_, err := sessions.Lookup(ctx, token) // cached for a minute after a hit
 				return err == nil
@@ -327,6 +331,7 @@ func Run(ctx context.Context, cfg Config) error {
 		start(guard.Run) // licence limit refresh and daily check-in
 	}
 	start((&trialReminders{store: store, mail: mail, publicURL: cfg.PublicURL, log: log, now: time.Now}).Run)
+	start((&onboarding{store: store, mail: mail, publicURL: cfg.PublicURL, log: log, now: time.Now}).Run)
 	start(func(ctx context.Context) { stats.Run(ctx.Done(), time.Minute) })
 	// The pipeline gets its own context: on shutdown it must hand its last
 	// traces to the store before the store closes.

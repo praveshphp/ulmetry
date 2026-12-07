@@ -1,12 +1,13 @@
 {{define "content"}}
 <section class="hero">
   <div class="wrap">
-    <h1 class="hero-title">See why your site is slow before your customers tell you.</h1>
+    <h1 class="hero-title">{{.Headline}}</h1>
     <div class="hero-sub">
-      <p class="lede">Ulmetry puts your servers’ metrics, logs, request traces and uptime on one fast screen. One small agent per Linux host, OpenTelemetry for your apps, and alerts to Slack, Telegram, Discord or email.</p>
+      <p class="lede">{{.Subhead}}</p>
       <div class="actions">
         {{template "cta-button" .}}
-        <a class="btn btn-quiet" href="/self-hosted">Run it on your own server</a>
+        {{if .Demo}}<a class="btn btn-quiet" href="/demo">Try the demo</a>{{end}}
+        {{if and (eq .Focus "agencies") .Agencies}}<a class="btn btn-quiet" href="/for-agencies">How agencies use it</a>{{else}}<a class="btn btn-quiet" href="/self-hosted">Run it on your own server</a>{{end}}
       </div>
     </div>
   </div>
@@ -33,54 +34,11 @@
 
 <section class="band">
   <div class="wrap">
-    <h2 class="section-title">One agent, one dashboard, five jobs</h2>
+    <h2 class="section-title">One agent, one dashboard{{if eq (len .Products) 5}}, five jobs{{end}}</h2>
     <p class="section-lede">Most small teams glue together a metrics tool, a log tool, an uptime service and a pager. Ulmetry does all five, and the parts link to each other: a slow endpoint opens its traces, a trace opens its log lines.</p>
 
     <div class="tour">
-      <article class="tour-row">
-        <div class="tour-text">
-          <h3>Infrastructure</h3>
-          <p>CPU, memory, disk, network and every Docker container on each host, every 10 seconds. The agent reads <code>/proc</code> directly and uses about 15 MB of memory.</p>
-          <a class="more" href="/product/infrastructure">Infrastructure monitoring</a>
-        </div>
-        {{template "mock-hosts"}}
-      </article>
-
-      <article class="tour-row">
-        <div class="tour-text">
-          <h3>Logs</h3>
-          <p>Log files and container logs, shipped as they’re written. PHP stack traces stay in one entry. Search a week of logs by word or exact phrase, or watch them live.</p>
-          <a class="more" href="/product/logs">Log management</a>
-        </div>
-        {{template "mock-logs"}}
-      </article>
-
-      <article class="tour-row">
-        <div class="tour-text">
-          <h3>APM and traces</h3>
-          <p>Requests per minute, errors and p95 latency per endpoint, straight from your Nginx, Apache or OpenLiteSpeed access logs with no code changes. Add OpenTelemetry and every slow request comes with its trace.</p>
-          <a class="more" href="/product/apm">APM and tracing</a>
-        </div>
-        {{template "mock-trace"}}
-      </article>
-
-      <article class="tour-row">
-        <div class="tour-text">
-          <h3>Uptime and status pages</h3>
-          <p>HTTP, TCP and ping checks from more than one region, certificate expiry warnings, and a public status page on your own domain.</p>
-          <a class="more" href="/product/uptime">Uptime monitoring</a>
-        </div>
-        {{template "mock-uptime"}}
-      </article>
-
-      <article class="tour-row">
-        <div class="tour-text">
-          <h3>Alerts</h3>
-          <p>Sensible rules are on from the first minute: host down, disk filling, high CPU, site down, certificate expiring. Add your own on any metric, log search or endpoint.</p>
-          <a class="more" href="/product/alerts">Alerts</a>
-        </div>
-        {{template "mock-alert"}}
-      </article>
+      {{range .Products}}{{if eq .Key "infrastructure"}}{{template "tour-infrastructure"}}{{else if eq .Key "logs"}}{{template "tour-logs"}}{{else if eq .Key "apm"}}{{template "tour-apm"}}{{else if eq .Key "uptime"}}{{template "tour-uptime"}}{{else if eq .Key "alerts"}}{{template "tour-alerts"}}{{end}}{{end}}
     </div>
   </div>
 </section>
@@ -125,3 +83,59 @@
 
 {{template "closing" .}}
 {{end}}
+
+{{define "tour-infrastructure"}}
+      <article class="tour-row">
+        <div class="tour-text">
+          <h3>Infrastructure</h3>
+          <p>CPU, memory, disk, network and every Docker container on each host, every 10 seconds. The agent reads <code>/proc</code> directly and uses about 15 MB of memory.</p>
+          <a class="more" href="/product/infrastructure">Infrastructure monitoring</a>
+        </div>
+        {{template "mock-hosts"}}
+      </article>
+{{end}}
+
+{{define "tour-logs"}}
+      <article class="tour-row">
+        <div class="tour-text">
+          <h3>Logs</h3>
+          <p>Log files and container logs, shipped as they’re written. PHP stack traces stay in one entry. Search a week of logs by word or exact phrase, or watch them live.</p>
+          <a class="more" href="/product/logs">Log management</a>
+        </div>
+        {{template "mock-logs"}}
+      </article>
+{{end}}
+
+{{define "tour-apm"}}
+      <article class="tour-row">
+        <div class="tour-text">
+          <h3>APM and traces</h3>
+          <p>Requests per minute, errors and p95 latency per endpoint, straight from your Nginx, Apache or OpenLiteSpeed access logs with no code changes. Add OpenTelemetry and every slow request comes with its trace.</p>
+          <a class="more" href="/product/apm">APM and tracing</a>
+        </div>
+        {{template "mock-trace"}}
+      </article>
+{{end}}
+
+{{define "tour-uptime"}}
+      <article class="tour-row">
+        <div class="tour-text">
+          <h3>Uptime and status pages</h3>
+          <p>HTTP, TCP and ping checks from more than one region, certificate expiry warnings, and a public status page on your own domain.</p>
+          <a class="more" href="/product/uptime">Uptime monitoring</a>
+        </div>
+        {{template "mock-uptime"}}
+      </article>
+{{end}}
+
+{{define "tour-alerts"}}
+      <article class="tour-row">
+        <div class="tour-text">
+          <h3>Alerts</h3>
+          <p>Sensible rules are on from the first minute: host down, disk filling, high CPU, site down, certificate expiring. Add your own on any metric, log search or endpoint.</p>
+          <a class="more" href="/product/alerts">Alerts</a>
+        </div>
+        {{template "mock-alert"}}
+      </article>
+{{end}}
+

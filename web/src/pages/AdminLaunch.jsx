@@ -216,6 +216,16 @@ export function AdminLaunch({ onUnauthorized }) {
         <input id="docs-public" type="checkbox" checked={!!s.docs_public} onChange={(e) => setS({ ...s, docs_public: e.target.checked })} />
         <label for="docs-public">Public manual: anyone can read /docs (customers, visitors)</label>
       </div>
+      <h2>Help for new sign-ups</h2>
+      <p class="muted small">
+        Emails the owners of new sign-ups that have no server and no uptime check yet: once a day after signing up, and once more after
+        four days. It needs email (SMTP) set up on the server. Sign-ups older than 8 days are never emailed, so turning it on doesn't write to
+        old accounts. See who signed up under <a href="/admin/growth">Growth</a>.
+      </p>
+      <div class="check-row">
+        <input id="onboarding" type="checkbox" checked={!!s.onboarding_emails} onChange={(e) => setS({ ...s, onboarding_emails: e.target.checked })} />
+        <label for="onboarding">Send "connect your first server" emails</label>
+      </div>
       <div class="form-actions"><button class="btn primary" type="submit">Save</button></div>
     </form>
   );

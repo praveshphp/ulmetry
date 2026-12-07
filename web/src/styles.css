@@ -511,3 +511,7 @@ pre.wrap { white-space: pre-wrap; word-break: break-all; margin: 0; }
 pre.wrap { white-space: pre-wrap; word-break: break-all; }
 .head-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .head-row h2 { margin-bottom: 12px; }
+
+/* Admin → Website: ordered product pages */
+.order-list { list-style: none; padding: 0; margin: 0 0 8px; max-width: 560px; }
+.order-list .head-row { align-items: center; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; }

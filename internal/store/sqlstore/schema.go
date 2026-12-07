@@ -355,4 +355,14 @@ CREATE TABLE license_installs (
 ) WITHOUT ROWID;
 CREATE INDEX license_installs_license ON license_installs(license_id);
 `,
+
+	// 11: milestone 11 — growth. Where each sign-up came from ("direct"
+	// when no ref/utm_source; "" for orgs created in the dashboard or
+	// before this migration, which Admin → Growth leaves out), and how
+	// many "connect your first server" emails were sent.
+	`
+ALTER TABLE orgs ADD COLUMN signup_source TEXT NOT NULL DEFAULT '';
+ALTER TABLE orgs ADD COLUMN onboard_mailed INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX orgs_created ON orgs(created_at);
+`,
 }
