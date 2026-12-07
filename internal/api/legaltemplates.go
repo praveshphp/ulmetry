@@ -47,6 +47,7 @@ For the monitoring data our customers send to the Service, the customer is the c
 - **Account data:** your email address, a hash of your password, two-factor settings, the organisations you belong to and your role in them.
 - **Billing data:** handled by our payment provider, Stripe. We store the Stripe customer and subscription IDs, never your card number.
 - **Usage data:** sign-in times, IP addresses used for rate limiting and security, and which plan limits your organisation uses.
+- **Cookies:** a sign-in cookie, and, when you arrive from a link that names where it was posted (for example ` + "`?ref=newsletter`" + `), a cookie holding only that word for 30 days so we know which places bring sign-ups. We use no advertising or third-party analytics cookies.
 - **Monitoring data:** metrics, logs, traces and uptime results sent by your agents and applications. Logs and traces can contain personal data; organisations can have email addresses, IP addresses, tokens and card numbers removed before storage (Settings → Organisation → Log scrubbing).
 - **Self-hosted servers:** if you run Ulmetry on your own server with a licence key, that server sends us once a day its random server ID, licence ID, software version, operating system and the number of hosts and organisations on it, so we can renew your key and see how licences are used. It never sends host names, metrics, logs or traces.
 

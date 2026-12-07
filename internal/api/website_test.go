@@ -38,7 +38,8 @@ func TestWebsiteSettings(t *testing.T) {
 	bob := e.login(t, "bob@example.com", "bob-password")
 
 	code, body, _ := e.call(t, "GET", "/api/v1/super/site", alice, "", nil)
-	if code != 200 || body["focus"] != "general" || len(body["products"].([]any)) != 5 {
+	// "compare" must be a list, never null: the Admin page reads it.
+	if code != 200 || body["focus"] != "general" || len(body["products"].([]any)) != 5 || body["compare"] == nil {
 		t.Fatalf("defaults = %d %v", code, body)
 	}
 	if code, _, _ := e.call(t, "GET", "/api/v1/super/site", bob, "", nil); code != http.StatusForbidden {
@@ -163,8 +164,8 @@ func TestGrowthAndSignupSource(t *testing.T) {
 		return u.LastOrgID
 	}
 	o1 := signup("one@example.com", "LowEndTalk", "")
-	signup("two@example.com", "", "reddit")      // from the website's cookie
-	signup("three@example.com", "", "")          // direct
+	signup("two@example.com", "", "reddit")       // from the website's cookie
+	signup("three@example.com", "", "")           // direct
 	signup("four@example.com", "<bad>", "reddit") // a bad form value falls back to the cookie
 	// One of them connects a server and pays.
 	if _, err := e.store.UpsertHost(ctx, sqlstore.Host{OrgID: o1, MachineID: "m1", Hostname: "web-1", FirstSeenAt: time.Now(), LastSeenAt: time.Now()}); err != nil {

@@ -29,7 +29,7 @@ export function AdminWebsite({ onUnauthorized }) {
   const [msg, setMsg] = useState(null);
   useEffect(() => {
     Promise.all([api.superSite(), api.superOrgs('')])
-      .then(([s, o]) => { setC(s); setOrgs(o.orgs || []); })
+      .then(([s, o]) => { setC({ ...s, products: s.products || [], compare: s.compare || [] }); setOrgs(o.orgs || []); })
       .catch((e) => (e.message === 'not logged in' ? onUnauthorized() : setError(e.message)));
   }, []);
   if (!c) return error ? <div class="card empty">{error}</div> : <div class="muted">Loading…</div>;
@@ -63,6 +63,7 @@ export function AdminWebsite({ onUnauthorized }) {
       <p class="muted small">These settings change what the public website at <a href="/" target="_blank" rel="noopener">/</a> puts forward. Nothing is removed from the product, and every page stays reachable.</p>
 
       <h2>Who the home page speaks to</h2>
+      <div class="scrub-list">
       <div class="check-row">
         <input id="focus-general" type="radio" name="focus" checked={c.focus === 'general'} onChange={() => set('focus', 'general')} />
         <label for="focus-general">Everyone who runs servers (general)</label>
@@ -70,6 +71,7 @@ export function AdminWebsite({ onUnauthorized }) {
       <div class="check-row">
         <input id="focus-agencies" type="radio" name="focus" checked={c.focus === 'agencies'} onChange={() => set('focus', 'agencies')} />
         <label for="focus-agencies">Agencies and freelancers who host client sites</label>
+      </div>
       </div>
 
       <h2>Home page headline</h2>
@@ -108,12 +110,14 @@ export function AdminWebsite({ onUnauthorized }) {
         <label for="page-agencies"><a href="/for-agencies" target="_blank" rel="noopener">/for-agencies</a>: monitoring for agencies and web hosts</label>
       </div>
       <p class="muted small">Comparison pages. Read each one before you turn it on: other products change their plans, and the page must stay accurate.</p>
-      {COMPARE.map(([k, label]) => (
-        <div class="check-row">
-          <input id={`cmp-${k}`} type="checkbox" checked={c.compare.includes(k)} onChange={(e) => toggle('compare', k, e.target.checked)} />
-          <label for={`cmp-${k}`}>{label} (<code>/compare/{k}</code>)</label>
-        </div>
-      ))}
+      <div class="scrub-list">
+        {COMPARE.map(([k, label]) => (
+          <div class="check-row">
+            <input id={`cmp-${k}`} type="checkbox" checked={c.compare.includes(k)} onChange={(e) => toggle('compare', k, e.target.checked)} />
+            <label for={`cmp-${k}`}>{label} (<code>/compare/{k}</code>)</label>
+          </div>
+        ))}
+      </div>
 
       <h2>Public demo</h2>
       <p class="muted small">
@@ -163,7 +167,7 @@ export function AdminGrowth({ onUnauthorized }) {
 
   return (
     <>
-      <div class="card">
+      <div class="card editor">
         <div class="head-row">
           <h2>Sign-ups and what happened next</h2>
           <select class="input inline" value={days} onChange={(e) => setDays(Number(e.target.value))} aria-label="Period">

@@ -158,6 +158,7 @@ Channel secrets (bot tokens, webhook URLs) are encrypted with `ULM_SECRET_KEY`, 
 - **Log scrubbing:** owners can have email addresses, IP addresses, tokens and keys, and card numbers removed from logs and traces before they are stored.
 - **Legal pages:** privacy policy, terms and DPA edited under **Admin → Legal** (from starter templates), shown at `/legal/...`; sign-up requires accepting the terms once they're published. Users can delete their account, owners their organisation.
 - **Probes in other regions:** `ULM_PROBE_TOKEN=ulmp_... ulm-server probe -server https://app.example.com` on a small server elsewhere; a check is down only when two regions agree. See [docs/operations.md](docs/operations.md#uptime-probes-in-other-regions).
+- **Website and growth (super-admin):** **Admin → Website** chooses who the home page speaks to (general, or agencies), its headline, the featured product pages, `/for-agencies`, comparison pages and a read-only demo at `/demo`. **Admin → Growth** shows sign-ups by `?ref=` source and how many connect a server, stay and pay. **Admin → Launch** can email new sign-ups that haven't connected anything. Texts for finding the first users: [docs/launch-kit.md](docs/launch-kit.md).
 
 ### Accounts, teams and API keys
 

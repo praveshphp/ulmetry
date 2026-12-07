@@ -320,6 +320,8 @@ code, pre { font-family: var(--mono); font-size: .88em; }
   .foot-in { grid-template-columns: 1fr 1fr; }
   .plan + .plan { border-left: 0; }
 }
+.section-title + .features { margin-top: 36px; }
+
 /* Comparison pages */
 .compare-table { width: 100%; border-collapse: collapse; table-layout: fixed; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .compare-table th, .compare-table td { padding: 14px 18px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }

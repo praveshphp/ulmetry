@@ -31,12 +31,13 @@ The organisation always comes from the session (the one currently open) or the k
 | | |
 |---|---|
 | `GET /api/v1/auth/config` | `{signup, email}`: what the login page offers, no auth |
+| `GET /demo` | the public demo (Admin → Website): signs the visitor in for 2 hours as a viewer of the demo organisation and redirects to `/`; a visitor signed in with their own account keeps it. Demo sessions may only `GET`, and get 403 `{code: "demo"}` on members, invites, alert channels, keys, billing and account endpoints. `auth/me` then has `demo: true` |
 | `POST /api/v1/auth/login` | `{email, password}` → session cookie and the `me` object, or `{two_factor: true, ticket}` |
 | `POST /api/v1/auth/2fa` | `{ticket, code}`: code from the app, or a recovery code → session cookie. 5 tries per ticket, valid 5 minutes |
 | `POST /api/v1/auth/logout` | ends the session |
 | `GET /api/v1/auth/me` | user (`role` in the open org, `super_admin`, `two_factor`), open `org`, all `orgs`, `quota`, `needs_2fa` |
 | `POST /api/v1/auth/switch` | `{org_id}`: open another organisation the user belongs to |
-| `POST /api/v1/auth/signup` | `{email, password, org_name, accept_terms}` (sign-up `open` only; `accept_terms: true` is required once terms are published) → `{verify: true}` when an email was sent, else logged in |
+| `POST /api/v1/auth/signup` | `{email, password, org_name, accept_terms, source?}` (sign-up `open` only; `accept_terms: true` is required once terms are published; `source` is the sign-up link's `ref`/`utm_source`, else the website's `ulm_src` cookie, else `direct`) → `{verify: true}` when an email was sent, else logged in |
 | `POST /api/v1/auth/verify` | `{token}` from the emailed link |
 | `POST /api/v1/auth/resend-verification`, `POST /api/v1/auth/forgot` | `{email}`; always `204` |
 | `POST /api/v1/auth/reset` | `{token, password}`; ends every session of the user |
@@ -185,7 +186,9 @@ On a self-hosted server (★, 404 in SaaS mode):
 | `POST /api/v1/super/users/{id}/reset-link` | a one-hour password reset link |
 | `DELETE /api/v1/super/users/{id}` | delete a login (not the only owner of an organisation with other members) |
 | `POST /api/v1/super/plans/{id}/trial` | `{trial_days, notice_days, offer?}`: make a free plan a trial; orgs already on it (no trial, no subscription) get one ending after `notice_days` → `{orgs, trial_ends_at}` |
-| `GET/PUT /api/v1/super/settings` | `{default_scrub, trial_offer, docs_public}`: scrub flags of new organisations, the offer shown during trials, and whether the manual at `/docs` is public |
+| `GET/PUT /api/v1/super/settings` | `{default_scrub, trial_offer, docs_public, onboarding_emails}`: scrub flags of new organisations, the offer shown during trials, whether the manual at `/docs` is public, and whether new sign-ups without data get "connect your first server" emails |
+| `GET/PUT /api/v1/super/site` | Admin → Website: `{focus: "general"|"agencies", headline, subhead, products: [...], agencies, compare: [...], demo_org}`. `products` are the product pages in the menu, in order (`infrastructure`, `logs`, `apm`, `uptime`, `alerts`); `compare` the comparison pages online (`datadog`, `new-relic`, `uptimerobot`); `demo_org` 0 = no demo. Changing `demo_org` signs demo visitors out |
+| `GET /api/v1/super/growth?days=90` | Admin → Growth: `{days, growth: {sources: [{source, signups, with_server, with_check, active_14d, eligible_14d, paying}], total, recent: [{org_id, name, owner, source, created_at, hosts, checks, last_data, paying, onboarding_emails}], other_orgs}}` |
 | `GET/PUT /api/v1/super/legal/{kind}` | the latest version (or a starter template, `template: true`); `PUT {body}` publishes a new version (refused while the template's draft note is still in it) |
 | `GET/POST /api/v1/super/probes`, `DELETE /api/v1/super/probes/{id}` | uptime probes in other regions: list (`online`, `last_seen`, `version`, this server's `region`); `POST {name}` → `{probe, token}` (token shown once) |
 | `GET /api/v1/admin/server` | version, memory, ingest rates, storage per org, rollup progress, backup status |

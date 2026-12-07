@@ -140,7 +140,7 @@ function App() {
         </nav>
         <span class="spacer" />
         <OrgSwitcher me={me} onMe={(m) => { setMe(m); navigate('/'); }} />
-        <span class="who">{me.user.email}</span>
+        <span class="who">{me.demo ? "Demo visitor" : me.user.email}</span>
         <button class="btn ghost" onClick={toggleTheme} aria-label="Toggle dark mode">{theme === 'dark' ? '☀' : '☾'}</button>
         <button class="btn" onClick={logout}>Sign out</button>
       </header>

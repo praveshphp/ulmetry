@@ -84,6 +84,43 @@ Privacy policy, terms of service and data processing agreement. Each starts from
 - **Log scrubbing for new organisations:** remove email addresses, tokens, IP addresses or card numbers from logs before they are stored.
 - **Trial upgrade offer:** a short text (for example a discount code) shown during trials.
 - **User manual:** make this manual public at `/docs` (now only super-admins can read it).
+- **Help for new sign-ups:** when on, owners of new sign-ups that have no server and no uptime check get a "connect your first server" email a day after signing up, and once more after four days. It needs email (SMTP). Sign-ups older than 8 days are never emailed. Off until you turn it on.
+
+### Website
+
+![Admin → Website: what the public website puts forward](img/admin-website.jpg)
+
+What the public website shows first. Nothing is removed from the product: every page stays online and listed in the footer.
+
+- **Who the home page speaks to:** everyone who runs servers, or agencies and freelancers who host client sites. Each has its own headline and text.
+- **Home page headline** and the text under it: write your own, or leave them empty for the default.
+- **Product pages:** which ones appear in the **Product** menu and on the home page, and in what order (↑ ↓, **Take out**, **Put back**).
+- **Optional pages:** `/for-agencies`, and the comparison pages `/compare/datadog`, `/compare/new-relic` and `/compare/uptimerobot`. Read a comparison page before turning it on; other products change, and the page must stay true.
+- **Public demo:** pick an organisation that visitors can look at without signing up, at `your-domain/demo`. Share that link in posts and messages. Visitors are signed in read-only for 2 hours. They can't change anything or see members, alert destinations, keys or billing, but they **do** see that organisation's hosts, logs, traces and checks. So make an organisation just for the demo and connect one of your own servers to it; never use a customer's. Choosing **No demo** (or another organisation) signs current demo visitors out.
+
+Changes show on the website within 30 seconds.
+
+> **Checking the demo:** open the `/demo` link in a private browser window. In a window where you are signed in, it keeps your own account and just opens your dashboard.
+
+### Growth
+
+![Admin → Growth: sign-ups by source](img/admin-growth.jpg)
+
+Who signed up, where they came from, and what happened next:
+
+| Column | Means |
+|---|---|
+| Came from | the `ref` or `utm_source` of the link they followed, for example `https://app.example.com/?ref=lowendtalk`; `direct` if none |
+| Connected a server | at least one agent has sent data |
+| Added an uptime check | at least one check |
+| Still sending after 14 days | servers still sent data two weeks after sign-up (only sign-ups at least 14 days old count) |
+| Paying | a hosted subscription or a paid self-hosted licence |
+
+Use a different word for each place you post a link (`?ref=reddit`, `?ref=facebook`, `?ref=newsletter`): the table then shows which places bring customers who stay.
+
+**Latest sign-ups** lists each new organisation with its owner's email address, servers, checks and when data last arrived. Someone with no servers after a day or two may be stuck: write to them.
+
+Organisations that existing users create in the dashboard (for example an agency making one per client) are not sign-ups and are counted apart.
 
 ### Server
 

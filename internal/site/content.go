@@ -53,7 +53,7 @@ var productLinks = map[string]productLink{
 // DefaultContent is the website before the super-admin changes anything:
 // the general focus, every product page, no optional pages, no demo.
 func DefaultContent() Content {
-	return Content{Focus: FocusGeneral, Products: slices.Clone(productKeys)}
+	return Content{Focus: FocusGeneral, Products: slices.Clone(productKeys), Compare: []string{}}
 }
 
 // ParseContent reads the stored setting; "" or broken JSON gives the

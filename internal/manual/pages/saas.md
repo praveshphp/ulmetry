@@ -73,6 +73,11 @@ Visitors who are not signed in see your website at `/`; signed-in users go strai
 | `/pricing` | your plans and self-hosted prices, live from Admin |
 | `/product/infrastructure`, `/product/logs`, `/product/apm`, `/product/uptime`, `/product/alerts` | product pages |
 | `/self-hosted`, `/integrations` | self-hosting and integrations |
+| `/for-agencies` | for agencies and web hosts (off until turned on in **Admin → Website**) |
+| `/compare/datadog`, `/compare/new-relic`, `/compare/uptimerobot` | comparison pages (off until turned on in **Admin → Website**) |
+| `/demo` | signs visitors in read-only to your demo organisation (set it up in **Admin → Website**) |
+
+What the home page says, which product pages the menu shows and the optional pages are all set under [Admin → Website](/docs/super-admin#website). Where sign-ups come from is under [Admin → Growth](/docs/super-admin#growth).
 
 ![The pricing page: prices come from Admin → Plans and Admin → Self-hosted](img/site-pricing.jpg)
 
@@ -88,6 +93,8 @@ Change a price under **Admin → Plans** and the pricing page shows it within 30
 6. **Probes:** add one or two probes in other regions (**Admin → Probes**).
 7. **Self-hosted licences:** set free keys and prices (**Admin → Self-hosted**).
 8. **Manual:** make `/docs` public when you are ready (**Admin → Launch**).
+9. **Website and demo:** choose who the home page speaks to, and set up a demo organisation with one of your own servers (**Admin → Website**).
+10. **Help for new sign-ups:** turn on the "connect your first server" emails (**Admin → Launch**).
 
 ## Making one customer free
 
